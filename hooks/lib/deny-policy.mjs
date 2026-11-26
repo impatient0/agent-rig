@@ -3,7 +3,6 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { existingAncestor, resolveGitRoots } from './hook-io.mjs';
 
-const RULE_SWITCH_RE = /^(!?)@([a-z0-9-]+:[a-z0-9-]+)$/i;
 const DEFAULT_RIG_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 function toPosix(p) {
@@ -198,30 +197,15 @@ function readRuleLines(filePath) {
   }
 }
 
-function parseLinesIntoRules(lines, source, defaultsLines, outRules, outSwitches, { allowDefaults = true } = {}) {
+function parseLinesIntoRules(lines, source, defaultsLines, outRules, { allowDefaults = true } = {}) {
   for (const raw of lines) {
     const trimmed = raw.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
 
     if (trimmed === '@defaults') {
       if (allowDefaults && Array.isArray(defaultsLines)) {
-        parseLinesIntoRules(defaultsLines, '@defaults', null, outRules, outSwitches, { allowDefaults: false });
+        parseLinesIntoRules(defaultsLines, '@defaults', null, outRules, { allowDefaults: false });
       }
-      continue;
-    }
-
-    const switchMatch = RULE_SWITCH_RE.exec(trimmed);
-    if (switchMatch) {
-      const negated = switchMatch[1] === '!';
-      const id = switchMatch[2].toLowerCase();
-      outSwitches.set(id, !negated);
-      outRules.push({
-        kind: 'rule',
-        negated,
-        id,
-        raw: trimmed,
-        source,
-      });
       continue;
     }
 
@@ -234,7 +218,7 @@ function parseLinesIntoRules(lines, source, defaultsLines, outRules, outSwitches
 }
 
 /**
- * Loads the effective `.rig/deny` policy for `cwd` (governed by docs/adr/0006-configurable-deny-policy-and-secops-guards.md).
+ * Loads the effective `.rig/deny` policy for `cwd` (governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
  *
  * Resolution order:
  * 1. Resolve `topLevel` and `repoRoot` via `resolveGitRoots`.
@@ -286,23 +270,22 @@ export function loadDenyPolicy({
   const defaultsLines = defaultsPath ? readRuleLines(defaultsPath) : [];
 
   const rules = [];
-  const enabledRules = new Map();
   const files = [];
 
   if (primaryDenyFile) {
     files.push(primaryDenyFile);
-    parseLinesIntoRules(readRuleLines(primaryDenyFile), primaryDenyFile, defaultsLines, rules, enabledRules);
+    parseLinesIntoRules(readRuleLines(primaryDenyFile), primaryDenyFile, defaultsLines, rules);
   } else {
-    parseLinesIntoRules(['@defaults'], '@defaults', defaultsLines, rules, enabledRules);
+    parseLinesIntoRules(['@defaults'], '@defaults', defaultsLines, rules);
   }
 
   if (repoLocal && existsSync(repoLocal)) {
     files.push(repoLocal);
-    parseLinesIntoRules(readRuleLines(repoLocal), repoLocal, defaultsLines, rules, enabledRules);
+    parseLinesIntoRules(readRuleLines(repoLocal), repoLocal, defaultsLines, rules);
   }
   if (topLocal && existsSync(topLocal) && (!repoLocal || path.resolve(topLocal) !== path.resolve(repoLocal))) {
     files.push(topLocal);
-    parseLinesIntoRules(readRuleLines(topLocal), topLocal, defaultsLines, rules, enabledRules);
+    parseLinesIntoRules(readRuleLines(topLocal), topLocal, defaultsLines, rules);
   }
 
   const normHome = toPosix(path.resolve(homeDir || homedir()));
@@ -323,8 +306,7 @@ export function loadDenyPolicy({
     defaultsPath,
     files,
     rules,
-    pathRules: rules.filter((r) => r.kind === 'path'),
-    enabledRules,
+    pathRules: rules,
   };
 }
 
@@ -429,15 +411,6 @@ export function evaluatePath(policy, targetPath, { cwd, isDirectory } = {}) {
  */
 export function isPathDenied(policy, targetPath, options = {}) {
   return evaluatePath(policy, targetPath, options).denied;
-}
-
-/**
- * Returns true if the named rule switch (`@category:id` or `category:id`) is enabled in `policy`.
- */
-export function isRuleEnabled(policy, ruleId) {
-  if (!policy || !policy.enabledRules || typeof ruleId !== 'string') return false;
-  const normalized = ruleId.trim().replace(/^@/, '').toLowerCase();
-  return policy.enabledRules.get(normalized) === true;
 }
 
 function expandSimpleBraces(glob) {

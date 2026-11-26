@@ -9,7 +9,6 @@ import {
   evaluatePath,
   isPathDenied,
   isSearchGlobDenied,
-  isRuleEnabled,
   isDenyPolicyFile,
 } from '../hooks/lib/deny-policy.mjs';
 
@@ -38,7 +37,7 @@ function makeRepoWithWorktree() {
   };
 }
 
-test('@defaults denies built-in host and repo secret globs while allowing safe exemptions and enabling default rule switches', () => {
+test('@defaults denies built-in host and repo secret globs while allowing safe exemptions', () => {
   const { root, homeDir, cleanup } = makeRepoWithWorktree();
   try {
     const policy = loadDenyPolicy({ cwd: root, homeDir, rigRoot: RIG_ROOT });
@@ -63,6 +62,7 @@ test('@defaults denies built-in host and repo secret globs while allowing safe e
     assert.equal(isPathDenied(policy, path.join(root, '.env')), true);
     assert.equal(isPathDenied(policy, path.join(root, 'apps/api/.env.production')), true);
     assert.equal(isPathDenied(policy, path.join(root, 'certs/server.key')), true);
+    assert.equal(isPathDenied(policy, path.join(root, 'certs/server.pem')), true);
     assert.equal(isPathDenied(policy, path.join(root, 'certs/bundle.p12')), true);
     assert.equal(isPathDenied(policy, path.join(root, 'certs/bundle.pfx')), true);
     assert.equal(isPathDenied(policy, path.join(root, 'keys/dev.agekey')), true);
@@ -80,35 +80,12 @@ test('@defaults denies built-in host and repo secret globs while allowing safe e
     assert.equal(isPathDenied(policy, path.join(root, 'db.enc.json')), false);
     assert.equal(isPathDenied(policy, path.join(root, 'certs/server.pub')), false);
     assert.equal(isPathDenied(policy, path.join(root, 'src/index.mjs')), false);
-
-    // Default named rule switches
-    for (const ruleId of [
-      'content:private-key',
-      'content:unencrypted-sops',
-      'content:npmrc-auth',
-      'shell:file-read',
-      'shell:sops-decrypt',
-      'shell:env-dump',
-      'shell:cli-secret-dump',
-      'remote:ansible',
-      'remote:terraform',
-      'remote:terraform-plan',
-      'remote:kubectl',
-      'remote:kubectl-read',
-      'remote:helm',
-      'remote:helm-read',
-      'remote:rclone',
-      'remote:rclone-read',
-    ]) {
-      assert.equal(isRuleEnabled(policy, ruleId), true, `expected ${ruleId} enabled`);
-      assert.equal(isRuleEnabled(policy, `@${ruleId}`), true, `expected @${ruleId} enabled`);
-    }
   } finally {
     cleanup();
   }
 });
 
-test('supports last-match-wins precedence, repo-relative globs, blank-slate mode, and rule switch negations', () => {
+test('supports last-match-wins precedence, repo-relative globs, and blank-slate mode', () => {
   const { root, homeDir, cleanup } = makeRepoWithWorktree();
   try {
     mkdirSync(path.join(root, '.rig'), { recursive: true });
@@ -123,7 +100,6 @@ test('supports last-match-wins precedence, repo-relative globs, blank-slate mode
         'wg/*.conf',
         'certs/explicit.sops.yaml',
         '!tests/fixtures/**',
-        '!@remote:terraform-plan',
       ].join('\n') + '\n',
     );
 
@@ -136,8 +112,6 @@ test('supports last-match-wins precedence, repo-relative globs, blank-slate mode
     assert.equal(isPathDenied(policy, path.join(root, 'certs/explicit.sops.yaml')), true);
     // Manual negation after @defaults overrides *.key from @defaults
     assert.equal(isPathDenied(policy, path.join(root, 'tests/fixtures/dummy.key')), false);
-    assert.equal(isRuleEnabled(policy, 'remote:terraform-plan'), false);
-    assert.equal(isRuleEnabled(policy, 'remote:terraform'), true);
 
     // 2. Directory rule `secrets/` with specific file negation `!secrets/README.md`
     writeFileSync(
@@ -149,12 +123,10 @@ test('supports last-match-wins precedence, repo-relative globs, blank-slate mode
     assert.equal(isPathDenied(dirPolicy, path.join(root, 'secrets/README.md')), false);
 
     // 3. Blank-slate mode when .rig/deny omits @defaults
-    writeFileSync(path.join(root, '.rig/deny'), 'only-this.secret\n@shell:file-read\n');
+    writeFileSync(path.join(root, '.rig/deny'), 'only-this.secret\n');
     const blankPolicy = loadDenyPolicy({ cwd: root, homeDir, rigRoot: RIG_ROOT });
     assert.equal(isPathDenied(blankPolicy, path.join(root, '.env')), false);
     assert.equal(isPathDenied(blankPolicy, path.join(root, 'only-this.secret')), true);
-    assert.equal(isRuleEnabled(blankPolicy, 'shell:file-read'), true);
-    assert.equal(isRuleEnabled(blankPolicy, 'remote:ansible'), false);
   } finally {
     cleanup();
   }
@@ -165,13 +137,12 @@ test('resolves stealth repoRoot .rig/deny across linked worktrees, prefers topLe
   try {
     mkdirSync(path.join(root, '.rig'), { recursive: true });
     // Untracked .rig/deny in main repoRoot (stealth mode)
-    writeFileSync(path.join(root, '.rig/deny'), '@defaults\nstealth-secret.txt\n!@remote:helm-read\n');
+    writeFileSync(path.join(root, '.rig/deny'), '@defaults\nstealth-secret.txt\n');
     writeFileSync(path.join(root, '.rig/deny.local'), '!stealth-secret.txt\nlocal-only.secret\n');
 
     const wtPolicyFromStealth = loadDenyPolicy({ cwd: wt, homeDir, rigRoot: RIG_ROOT });
     assert.equal(isPathDenied(wtPolicyFromStealth, path.join(wt, 'stealth-secret.txt')), false);
     assert.equal(isPathDenied(wtPolicyFromStealth, path.join(wt, 'local-only.secret')), true);
-    assert.equal(isRuleEnabled(wtPolicyFromStealth, 'remote:helm-read'), false);
 
     // Worktree-specific .rig/deny overrides main repoRoot .rig/deny while still appending .local
     mkdirSync(path.join(wt, '.rig'), { recursive: true });
@@ -181,7 +152,6 @@ test('resolves stealth repoRoot .rig/deny across linked worktrees, prefers topLe
     const wtPolicyOverride = loadDenyPolicy({ cwd: wt, homeDir, rigRoot: RIG_ROOT });
     assert.equal(isPathDenied(wtPolicyOverride, path.join(wt, 'wt-only.secret')), false);
     assert.equal(isPathDenied(wtPolicyOverride, path.join(wt, 'local-only.secret')), true);
-    assert.equal(isRuleEnabled(wtPolicyOverride, 'remote:helm-read'), true);
   } finally {
     cleanup();
   }

@@ -24,10 +24,6 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-main-checkout-edits.mjs\" --harness=claude"
-          },
-          {
-            "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-secret-exposure.mjs\" --harness=claude"
           }
         ]
       },

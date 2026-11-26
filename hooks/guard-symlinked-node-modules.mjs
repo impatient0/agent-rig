@@ -12,11 +12,12 @@ import { pathToFileURL } from 'node:url';
 import { readHookInput, emitDecision, isDirectoryInRiggedRepo } from './lib/hook-io.mjs';
 import {
   stripHeredocs,
+  tokenize,
   stripWrappers,
   parseCdSegment,
   parseNestedCommand,
   extractSubshells,
-  parseCommandLists,
+  splitCommandLists,
 } from './lib/shell-parser.mjs';
 
 const NPM_VERBS = new Set([
@@ -181,19 +182,19 @@ function findPmCalls(cmd, baseCwd, _depth = 0) {
   if (_depth > 10) return [];
   const hits = [];
   let activeCwd = baseCwd;
-  for (const list of parseCommandLists(cmd)) {
+  for (const list of splitCommandLists(cmd)) {
     if (list.stages.length === 1) {
-      const cdTarget = parseCdSegment(list.stages[0].tokens);
+      const cdTarget = parseCdSegment(list.stages[0]);
       if (cdTarget) {
         activeCwd = path.resolve(activeCwd, cdTarget);
         continue;
       }
     }
     for (const stage of list.stages) {
-      for (const sub of extractSubshells(stage.raw)) {
+      for (const sub of extractSubshells(stage)) {
         hits.push(...findPmCalls(sub, activeCwd, _depth + 1));
       }
-      const parsed = parsePmTokens(stage.tokens);
+      const parsed = parsePmTokens(tokenize(stage));
       if (!parsed) continue;
       if (parsed.nested) {
         hits.push(...findPmCalls(parsed.nested, activeCwd, _depth + 1));

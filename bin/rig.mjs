@@ -1491,7 +1491,6 @@ function installForClaude(homeDir, { force = false, hydrated = [], linked = [], 
           matcher: 'Edit|Write',
           hooks: [
             { type: 'command', command: buildHookCommand(path.join(claudeDir, 'hooks/guard-main-checkout-edits.mjs'), '--harness=claude', { nodeBin }) },
-            { type: 'command', command: buildHookCommand(path.join(claudeDir, 'hooks/guard-secret-exposure.mjs'), '--harness=claude', { nodeBin }) },
           ],
         },
         {
@@ -1664,11 +1663,10 @@ export function installRig({
 export const installGlobal = installRig;
 
 export const DENY_POLICY_STUB = [
-  '# agent-rig deny policy (last matching rule wins, .gitignore semantics)',
-  '# - `@defaults` inherits built-in secret paths and guard rules (updates via `rig update`).',
-  '# - Add `pattern` to deny paths or `!pattern` after `@defaults` to allow fixtures/files.',
-  '# - Use `!@rule-id` (e.g. `!@remote:terraform-plan`) to disable a named detector,',
-  '#   or remove `@defaults` entirely for a blank-slate policy.',
+  '# agent-rig deny policy (last matching rule wins, .gitignore semantics; governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md)',
+  '# - `@defaults` inherits built-in secret path and directory globs (updates via `rig update`).',
+  '# - Add path/directory globs to deny paths, or `!pattern` after `@defaults` to allow fixtures/files.',
+  '# - Remove `@defaults` entirely for a blank-slate path policy.',
   '@defaults',
   '',
 ].join('\n');

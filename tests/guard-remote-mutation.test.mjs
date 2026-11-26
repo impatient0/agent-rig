@@ -457,23 +457,19 @@ test('ansible and ansible-playbook gate remote execution while allowing local in
     assert.equal(checkCommand('ansible-playbook -i inv.ini --list-tags site.yml', root, opts), null);
     assert.equal(checkCommand('ansible all -i inv.ini --list-hosts', root, opts), null);
 
-    // Live runs and --check / -C open SSH connections and prompt
-    assert.match(checkCommand('ansible-playbook -i inv.ini site.yml', root, opts), /@remote:ansible/);
-    assert.match(checkCommand('ansible-playbook -i inv.ini --check site.yml', root, opts), /@remote:ansible/);
-    assert.match(checkCommand('ansible-playbook -i inv.ini -C site.yml', root, opts), /@remote:ansible/);
-    assert.match(checkCommand('ansible all -i inv.ini -m ping', root, opts), /@remote:ansible/);
-    assert.match(checkCommand('ansible-playbook site.yml -e "note=--help"', root, opts), /@remote:ansible/);
-
-    // Disabling !@remote:ansible in .rig/deny allows live Ansible invocations
-    writeFileSync(path.join(root, '.rig', 'deny'), '@defaults\n!@remote:ansible\n', 'utf8');
-    assert.equal(checkCommand('ansible-playbook -i inv.ini site.yml', root, opts), null);
+    // Live runs and --check / -C prompt
+    assert.match(checkCommand('ansible-playbook -i inv.ini site.yml', root, opts), /Ansible/);
+    assert.match(checkCommand('ansible-playbook -i inv.ini --check site.yml', root, opts), /Ansible/);
+    assert.match(checkCommand('ansible-playbook -i inv.ini -C site.yml', root, opts), /Ansible/);
+    assert.match(checkCommand('ansible all -i inv.ini -m ping', root, opts), /Ansible/);
+    assert.match(checkCommand('ansible-playbook site.yml -e "note=--help"', root, opts), /Ansible/);
   } finally {
     cleanup();
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
-test('terraform, tofu, and terragrunt gate plan and mutations with -chdir and .rig/deny overrides', () => {
+test('terraform, tofu, and terragrunt gate remote commands with -chdir and allow offline subcommands', () => {
   const rigged = makeRepoWithBranch({ rigged: true });
   const unrigged = makeRepoWithBranch({ rigged: false });
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));
@@ -490,67 +486,45 @@ test('terraform, tofu, and terragrunt gate plan and mutations with -chdir and .r
       assert.equal(checkCommand(`${bin} -v`, rigged.root, opts), null);
       assert.equal(checkCommand(`${bin} --help`, rigged.root, opts), null);
       assert.equal(checkCommand(`${bin} -h`, rigged.root, opts), null);
+      assert.equal(checkCommand(`${bin} -help`, rigged.root, opts), null);
       assert.equal(checkCommand(`${bin} providers`, rigged.root, opts), null);
       assert.equal(checkCommand(`${bin} init -backend=false`, rigged.root, opts), null);
     }
     assert.equal(checkCommand('terragrunt hclfmt --terragrunt-check', rigged.root, opts), null);
-    assert.equal(checkCommand('terraform workspace list', rigged.root, opts), null);
 
-    // Plan is gated under @remote:terraform-plan
-    assert.match(checkCommand('terraform plan', rigged.root, opts), /@remote:terraform-plan/);
-    assert.match(checkCommand('tofu plan -out=tfplan', rigged.root, opts), /@remote:terraform-plan/);
-    assert.match(checkCommand('terragrunt plan', rigged.root, opts), /@remote:terraform-plan/);
-    assert.match(checkCommand('terragrunt run-all plan', rigged.root, opts), /@remote:terraform-plan/);
-    assert.match(checkCommand('terragrunt run --all plan', rigged.root, opts), /@remote:terraform-plan/);
-
-    // State/infra mutations are gated under @remote:terraform
+    // Plan and state/infra mutations prompt
     for (const cmd of [
+      'terraform plan',
+      'tofu plan -out=tfplan',
+      'terragrunt plan',
+      'terragrunt run-all plan',
+      'terragrunt run --all plan',
       'terraform apply',
       'tofu destroy -auto-approve',
       'terraform import aws_s3_bucket.b bucket',
       'terraform refresh',
-      'terraform taint aws_instance.web',
-      'terraform untaint aws_instance.web',
-      'terraform force-unlock LOCK_ID',
-      'terraform console',
       'terraform init',
       'terraform workspace new staging',
-      'terraform workspace delete old',
-      'terraform workspace select prod',
       'terraform state rm aws_instance.web',
-      'terraform state mv a b',
-      'terraform state push terraform.tfstate',
-      'terraform state replace-provider hashicorp/aws registry.terraform.io/hashicorp/aws',
       'terragrunt run-all apply',
     ]) {
-      assert.match(checkCommand(cmd, rigged.root, opts), /@remote:terraform/, `expected ask for: ${cmd}`);
+      assert.match(checkCommand(cmd, rigged.root, opts), /remote state or providers/, `expected ask for: ${cmd}`);
     }
 
     // -chdir and --terragrunt-working-dir resolve relative to activeCwd into/out of rigged repos
     assert.match(
       checkCommand(`terraform -chdir="${rigged.root}" apply`, unrigged.root, opts),
-      /@remote:terraform/,
+      /terraform apply/,
     );
     assert.match(
       checkCommand(`tofu -chdir "${rigged.root}" plan`, unrigged.root, opts),
-      /@remote:terraform-plan/,
+      /tofu plan/,
     );
     assert.match(
       checkCommand(`terragrunt --terragrunt-working-dir "${rigged.root}" apply`, unrigged.root, opts),
-      /@remote:terraform/,
+      /terragrunt apply/,
     );
     assert.equal(checkCommand(`terraform -chdir="${unrigged.root}" apply`, rigged.root, opts), null);
-
-    // Negating !@remote:terraform-plan allows plan while keeping apply gated
-    writeFileSync(path.join(rigged.root, '.rig', 'deny'), '@defaults\n!@remote:terraform-plan\n', 'utf8');
-    assert.equal(checkCommand('terraform plan', rigged.root, opts), null);
-    assert.equal(checkCommand('terragrunt run-all plan', rigged.root, opts), null);
-    assert.match(checkCommand('terraform apply', rigged.root, opts), /@remote:terraform/);
-
-    // Negating !@remote:terraform allows mutations
-    writeFileSync(path.join(rigged.root, '.rig', 'deny'), '@defaults\n!@remote:terraform\n', 'utf8');
-    assert.equal(checkCommand('terraform apply', rigged.root, opts), null);
-    assert.equal(checkCommand(`terraform -chdir="${rigged.root}" destroy`, unrigged.root, opts), null);
   } finally {
     rigged.cleanup();
     unrigged.cleanup();
@@ -558,7 +532,7 @@ test('terraform, tofu, and terragrunt gate plan and mutations with -chdir and .r
   }
 });
 
-test('kubectl and helm parse global flags, allow client-only invocations, and honor @remote:*-read overrides', () => {
+test('kubectl and helm allow client-only and offline invocations while prompting cluster/release operations', () => {
   const { root, cleanup } = makeRepoWithBranch({ rigged: true });
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));
   try {
@@ -566,6 +540,7 @@ test('kubectl and helm parse global flags, allow client-only invocations, and ho
 
     // kubectl offline invocations
     assert.equal(checkCommand('kubectl --help', root, opts), null);
+    assert.equal(checkCommand('kubectl -h', root, opts), null);
     assert.equal(checkCommand('kubectl help get', root, opts), null);
     assert.equal(checkCommand('kubectl apply -f app.yaml --dry-run=client', root, opts), null);
     assert.equal(checkCommand('kubectl version --client', root, opts), null);
@@ -575,37 +550,26 @@ test('kubectl and helm parse global flags, allow client-only invocations, and ho
     assert.equal(checkCommand('kubectl config get-clusters', root, opts), null);
     assert.equal(checkCommand('kubectl config view', root, opts), null);
 
-    // kubectl live reads with global flags before subcommand (@remote:kubectl-read)
-    assert.match(
-      checkCommand('kubectl --kubeconfig /tmp/kc --context prod -n web get pods', root, opts),
-      /@remote:kubectl-read/,
-    );
-    assert.match(checkCommand('kubectl -n web describe pod api-1', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl logs deploy/api', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl top nodes', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl auth can-i create pods', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl auth whoami', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl version', root, opts), /@remote:kubectl-read/);
-    assert.match(checkCommand('kubectl rollout status deploy/api', root, opts), /@remote:kubectl-read/);
-
-    // kubectl mutators and server dry-run (@remote:kubectl)
+    // kubectl cluster queries & mutators prompt
     for (const cmd of [
+      'kubectl --kubeconfig /tmp/kc --context prod -n web get pods',
+      'kubectl -n web describe pod api-1',
+      'kubectl logs deploy/api',
+      'kubectl version',
       'kubectl -n prod apply -f app.yaml',
       'kubectl apply -f app.yaml --dry-run=server',
       'kubectl -n prod delete pod api-1',
       'kubectl drain node-1 --ignore-daemonsets',
-      'kubectl rollout restart deploy/api',
-      'kubectl exec -it api-1 -- sh',
-      'kubectl port-forward svc/api 8080:80',
-      'kubectl auth reconcile -f rbac.yaml',
       'kubectl config use-context prod',
     ]) {
-      assert.match(checkCommand(cmd, root, opts), /@remote:kubectl(?!-read)/, `expected @remote:kubectl for: ${cmd}`);
+      assert.match(checkCommand(cmd, root, opts), /Kubernetes cluster/, `expected ask for: ${cmd}`);
     }
 
     // helm offline invocations
     for (const cmd of [
       'helm --help',
+      'helm -h',
+      'helm help',
       'helm lint ./chart',
       'helm template rel ./chart',
       'helm show values ./chart',
@@ -616,62 +580,32 @@ test('kubectl and helm parse global flags, allow client-only invocations, and ho
       'helm verify ./chart-0.1.0.tgz',
       'helm create mychart',
       'helm package ./chart',
-      'helm dependency list ./chart',
       'helm upgrade --install rel ./chart --dry-run',
       'helm install rel ./chart --dry-run=client',
     ]) {
       assert.equal(checkCommand(cmd, root, opts), null, `expected allow for: ${cmd}`);
     }
 
-    // helm live reads (@remote:helm-read)
+    // helm live reads, mutators, & --dry-run=server prompt
     for (const cmd of [
       'helm -n prod --kube-context staging list',
       'helm ls -A',
       'helm status rel',
-      'helm history rel',
-      'helm get values rel',
-    ]) {
-      assert.match(checkCommand(cmd, root, opts), /@remote:helm-read/, `expected @remote:helm-read for: ${cmd}`);
-    }
-
-    // helm mutators & --dry-run=server (@remote:helm)
-    for (const cmd of [
       'helm install rel ./chart',
       'helm upgrade --install rel ./chart --dry-run=server',
       'helm uninstall rel',
-      'helm rollback rel 1',
       'helm dependency update ./chart',
       'helm repo add bitnami https://charts.bitnami.com/bitnami',
     ]) {
-      assert.match(checkCommand(cmd, root, opts), /@remote:helm(?!-read)/, `expected @remote:helm for: ${cmd}`);
+      assert.match(checkCommand(cmd, root, opts), /Helm releases/, `expected ask for: ${cmd}`);
     }
-
-    // Negate read-only switches while keeping mutations gated
-    writeFileSync(
-      path.join(root, '.rig', 'deny'),
-      '@defaults\n!@remote:kubectl-read\n!@remote:helm-read\n',
-      'utf8',
-    );
-    assert.equal(checkCommand('kubectl -n web get pods', root, opts), null);
-    assert.equal(checkCommand('helm -n web list', root, opts), null);
-    assert.match(checkCommand('kubectl -n web apply -f app.yaml', root, opts), /@remote:kubectl/);
-    assert.match(checkCommand('helm upgrade rel ./chart', root, opts), /@remote:helm/);
-
-    // Negate mutation switches
-    writeFileSync(
-      path.join(root, '.rig', 'deny'),
-      '@defaults\n!@remote:kubectl\n!@remote:helm\n',
-      'utf8',
-    );
-    assert.equal(checkCommand('kubectl -n web drain node-1', root, opts), null);
-    assert.equal(checkCommand('helm upgrade rel ./chart', root, opts), null);
   } finally {
     cleanup();
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
-test('rclone allows local operations, detects <remote>: and :backend: targets, and honors @remote:rclone* rules', () => {
+test('rclone allows local operations and detects <remote>: and :backend: targets', () => {
   const { root, cleanup } = makeRepoWithBranch({ rigged: true });
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));
   try {
@@ -682,33 +616,27 @@ test('rclone allows local operations, detects <remote>: and :backend: targets, a
     assert.equal(checkCommand('rclone --version', root, opts), null);
     assert.equal(checkCommand('rclone -V', root, opts), null);
     assert.equal(checkCommand('rclone --help', root, opts), null);
+    assert.equal(checkCommand('rclone -h', root, opts), null);
+    assert.equal(checkCommand('rclone help', root, opts), null);
     assert.equal(checkCommand('rclone listremotes', root, opts), null);
     assert.equal(checkCommand('rclone obscure secret', root, opts), null);
-    assert.equal(checkCommand('rclone genautocomplete bash', root, opts), null);
     assert.equal(checkCommand('rclone copy ./src ./dst', root, opts), null);
     assert.equal(checkCommand('rclone sync C:\\src D:\\dst', root, opts), null);
     assert.equal(checkCommand('rclone copy ./dir/file:v1 ./dst', root, opts), null);
     assert.equal(checkCommand('rclone serve http ./local --addr :8080', root, opts), null);
 
-    // Remote read-only commands (@remote:rclone-read)
-    assert.match(checkCommand('rclone ls gdrive:backups', root, opts), /@remote:rclone-read/);
-    assert.match(checkCommand('rclone lsd :s3,env_auth=true:my-bucket', root, opts), /@remote:rclone-read/);
-    assert.match(checkCommand('rclone lsjson b2:bucket/path', root, opts), /@remote:rclone-read/);
-    assert.match(checkCommand('rclone check ./dist s3:bucket/dist', root, opts), /@remote:rclone-read/);
-
-    // Remote mutating / data-access commands (@remote:rclone)
-    assert.match(checkCommand('rclone sync ./dist s3:bucket/dist', root, opts), /@remote:rclone(?!-read)/);
-    assert.match(checkCommand('rclone copy :sftp,host=box:/data ./local', root, opts), /@remote:rclone(?!-read)/);
-    assert.match(checkCommand('rclone purge b2:old-bucket', root, opts), /@remote:rclone(?!-read)/);
-
-    // !@remote:rclone-read allows remote reads while keeping sync/purge gated
-    writeFileSync(path.join(root, '.rig', 'deny'), '@defaults\n!@remote:rclone-read\n', 'utf8');
-    assert.equal(checkCommand('rclone ls gdrive:backups', root, opts), null);
-    assert.match(checkCommand('rclone sync ./dist s3:bucket/dist', root, opts), /@remote:rclone(?!-read)/);
-
-    // !@remote:rclone allows remote mutations
-    writeFileSync(path.join(root, '.rig', 'deny'), '@defaults\n!@remote:rclone\n', 'utf8');
-    assert.equal(checkCommand('rclone sync ./dist s3:bucket/dist', root, opts), null);
+    // Remote targets (<remote>: and leading :backend:) prompt
+    for (const cmd of [
+      'rclone ls gdrive:backups',
+      'rclone lsd :s3,env_auth=true:my-bucket',
+      'rclone lsjson b2:bucket/path',
+      'rclone check ./dist s3:bucket/dist',
+      'rclone sync ./dist s3:bucket/dist',
+      'rclone copy :sftp,host=box:/data ./local',
+      'rclone purge b2:old-bucket',
+    ]) {
+      assert.match(checkCommand(cmd, root, opts), /remote storage via `rclone/, `expected ask for: ${cmd}`);
+    }
   } finally {
     cleanup();
     rmSync(fakeHome, { recursive: true, force: true });

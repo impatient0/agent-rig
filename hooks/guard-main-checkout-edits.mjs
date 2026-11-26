@@ -154,13 +154,13 @@ export function checkEditTarget(filePath, options = {}) {
   // (governed by docs/adr/0004-strict-unrigged-repository-isolation.md).
   if (!isRigged) return null;
 
-  // Hardcoded anti-tamper self-protection of .rig/deny and .rig/deny.local across both
-  // main checkout and linked worktrees (governed by docs/adr/0006-configurable-deny-policy-and-secops-guards.md).
+  // Protect repository configuration files `.rig/deny` and `.rig/deny.local` against agent edits
+  // across both main checkout and linked worktrees (governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
   if (isDenyPolicyFile(absPath, { cwd })) {
     const policyLabel = path.basename(absPath) === 'deny.local' ? '.rig/deny.local' : '.rig/deny';
     return (
-      `Refusing to modify \`${policyLabel}\`: \`.rig/deny\` and \`.rig/deny.local\` are protected against agent edits ` +
-      'and may only be edited directly by the user in their editor or terminal.'
+      `Refusing to modify \`${policyLabel}\`: repository policy files \`.rig/deny\` and \`.rig/deny.local\` ` +
+      'are managed directly by the user and may not be edited by agents.'
     );
   }
 

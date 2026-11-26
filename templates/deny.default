@@ -1,4 +1,4 @@
-# agent-rig built-in deny policy defaults (governed by docs/adr/0006-configurable-deny-policy-and-secops-guards.md)
+# agent-rig built-in deny policy defaults (governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md)
 # Evaluated top-to-bottom where the last matching rule wins (.gitignore semantics).
 # Lines starting with `#` are comments.
 
@@ -19,6 +19,7 @@
 .env
 .env.*
 *.key
+*.pem
 *.p12
 *.pfx
 *.agekey
@@ -35,25 +36,3 @@
 !*.schema
 !*.sops.*
 !*.enc.*
-
-# --- Content-inspection detectors ---
-@content:private-key
-@content:unencrypted-sops
-@content:npmrc-auth
-
-# --- Shell secret-leak detectors ---
-@shell:file-read
-@shell:sops-decrypt
-@shell:env-dump
-@shell:cli-secret-dump
-
-# --- Remote & IaC orchestration guards ---
-@remote:ansible
-@remote:terraform
-@remote:terraform-plan
-@remote:kubectl
-@remote:kubectl-read
-@remote:helm
-@remote:helm-read
-@remote:rclone
-@remote:rclone-read

@@ -2610,7 +2610,7 @@ test('initRepo and updateRepo seed .rig/deny when missing and never clobber exis
     const seededText = readFileSync(denyPath, 'utf8');
     assert.match(seededText, /@defaults/);
     assert.match(seededText, /!pattern/);
-    assert.match(seededText, /!@rule-id/);
+    assert.doesNotMatch(seededText, /!@rule-id/);
 
     assert.ok(existsSync(path.join(repo, '.rig/templates/deny.default')));
     assert.ok(existsSync(path.join(repo, '.rig/hooks/lib/shell-parser.mjs')));
@@ -2619,7 +2619,7 @@ test('initRepo and updateRepo seed .rig/deny when missing and never clobber exis
     assert.ok(existsSync(path.join(repo, '.claude/hooks/lib/deny-policy.mjs')));
 
     // 2. Customize .rig/deny (blank-slate without @defaults), commit, and run updateRepo -> must NOT clobber
-    const customDeny = '# custom blank-slate policy\n*.secret\n!@remote:terraform-plan\n';
+    const customDeny = '# custom blank-slate policy\n*.secret\n!tests/fixtures/**\n';
     writeFileSync(denyPath, customDeny, 'utf8');
     spawnSync('git', ['-C', repo, 'add', '-A']);
     spawnSync('git', ['-C', repo, 'commit', '-qm', 'chore: init with custom deny']);

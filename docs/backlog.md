@@ -6,7 +6,12 @@
 ## Do next
 <!-- High-leverage, unblocked, spec-complete items ready for immediate execution or dispatch (Open Decisions = 0, identified Core files, and verification command). -->
 
-- None currently queued.
+- **Slim `deny-policy`, `shell-parser`, `guard-secret-exposure`, and `guard-remote-mutation` IaC checks to lean ADR 0007 bump-stops:**
+  Governed by [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
+  Remove all `@content:*`, `@shell:*`, and `@remote:*` rule switches (`isRuleEnabled`), 512 KiB content-header sniffing, and shell anti-tamper heuristics so `.rig/deny` and `templates/deny.default` use pure `.gitignore`-style path/directory globs (`*.pem` included in `templates/deny.default`), `@defaults`, and `!` negations;
+  slim `hooks/lib/shell-parser.mjs`, reduce `hooks/guard-secret-exposure.mjs` (~200 lines) to `Read`/`Grep` path/glob checks plus the 3 classic shell slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied paths, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), remove `edit_file`/`write_file` from `guard-secret-exposure` manifests (`hooks/guard-main-checkout-edits.mjs` retains `.rig/deny` edit refusal), and replace the ~400-line IaC analyzers in `hooks/guard-remote-mutation.mjs` with a ~60-line offline-flag check while preserving `ssh`/`docker`/`git push`/`crontab`/`gh` and `rig allow remote`.
+  Core files: `templates/deny.default`, `.rig/deny`, `hooks/lib/deny-policy.mjs`, `hooks/lib/shell-parser.mjs`, `hooks/guard-secret-exposure.mjs`, `hooks/guard-remote-mutation.mjs`, `hooks/guard-main-checkout-edits.mjs`, `hooks.json`, `hooks/claude-hooks.json`, `templates/claude/settings.worktree.json`, `templates/claude/settings.minimal.json`, `bin/rig.mjs`.
+  Verification: `npm test`.
 
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
@@ -24,7 +29,7 @@
   Verification: `npm test`.
 
 - **Unify wrapper-flag skipping (`sudo -u`, `env -i`, `command -p`) in `hooks/lib/shell-parser.mjs` (`stripWrappers`):**
-  `stripWrappers` in `hooks/lib/shell-parser.mjs` strips bare wrapper binaries (`sudo`, `env`, `nohup`, `time`, `command`, `exec`) and `VAR=val` assignments, but stops when a wrapper carries flags (such as `sudo -u root`, `env -i`, or `command -p`), whereas `hooks/guard-secret-exposure.mjs` unwraps `env` flags locally.
+  `stripWrappers` in `hooks/lib/shell-parser.mjs` strips bare wrapper binaries (`sudo`, `env`, `nohup`, `time`, `command`, `exec`) and `VAR=val` assignments, but stops when a wrapper carries flags (such as `sudo -u root`, `env -i`, or `command -p`).
   Extend `stripWrappers` in `hooks/lib/shell-parser.mjs` to skip known wrapper flags and option arguments so all shell `PreToolUse` guards unwrap flagged wrapper invocations consistently.
   Core files: `hooks/lib/shell-parser.mjs`, `hooks/guard-secret-exposure.mjs`, `hooks/guard-remote-mutation.mjs`, `hooks/guard-symlinked-node-modules.mjs`.
   Verification: `npm test`.
@@ -32,7 +37,12 @@
 ## Gated on an in-flight milestone
 <!-- Clear scope, but blocked until a named feature or refactor lands; must state the exact unblocking condition. -->
 
-- None currently queued.
+- **Rewrite [`README.md`](../README.md), [`docs/field-notes.md`](field-notes.md), and [`skills/secure-credential-handoff/SKILL.md`](../skills/secure-credential-handoff/SKILL.md) for honest bump-stop framing and OS/cryptographic isolation guidance:**
+  Unblocked once the ADR 0007 hook/parser diet slice lands (or stacked linearly on its branch) per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
+  Remove all "SecOps", "anti-tamper security lock", content-sniffing, and `@content:*`/`@shell:*`/`@remote:*` documentation across [`README.md`](../README.md), [`docs/field-notes.md`](field-notes.md), and [`skills/secure-credential-handoff/SKILL.md`](../skills/secure-credential-handoff/SKILL.md);
+  document the lean `.gitignore`-style `.rig/deny` file, the ~200-line `hooks/guard-secret-exposure.mjs` and ~60-line IaC `hooks/guard-remote-mutation.mjs` typo bump-stops, why string-inspection hooks are never a security boundary, and recommended real isolation practices (`bwrap`/devcontainers, SOPS public-key-only authoring via `.sops.yaml` `age1...` recipients, `ssh-add -c` / hardware keys, and GitOps CI).
+  Core files: [`README.md`](../README.md), [`docs/field-notes.md`](field-notes.md), [`skills/secure-credential-handoff/SKILL.md`](../skills/secure-credential-handoff/SKILL.md).
+  Verification: `npm test`.
 
 ## Needs a decision
 <!-- Blocked on an explicit product, UX, or architectural question; must state the concrete question to ask the user. -->

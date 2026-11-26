@@ -6,7 +6,7 @@ description: Configurable .rig/deny policy with @defaults inheritance, mechanica
 
 ## Status
 
-Accepted.
+Superseded by [ADR 0007](0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
 
 ## Context
 

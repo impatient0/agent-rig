@@ -32,12 +32,24 @@ Never ask the user to paste a secret, password, or API key into the chat window,
      ```bash
      set -a && source .env.local && set +a && ./run-command-using-env
      ```
-   - For SOPS-encrypted files (`*.sops.*` / `*.enc.*`), never run `sops -d` to terminal stdout or pipe it into text printers;
+   - For SOPS-encrypted files (`*.sops.*` / `*.enc.*`), never run bare `sops -d` to terminal stdout;
      instead, pass decrypted secrets directly to child processes with `sops exec-env` or `sops exec-file`:
      ```bash
      sops exec-env secrets.sops.yaml './run-command-using-env'
      sops exec-file secrets.sops.yaml './run-command-with-file {}'
      ```
+
+---
+
+## Real Isolation & Asymmetric SOPS Authoring (Production Keys)
+
+`PreToolUse` hooks are ergonomic bump-stops against accidental transcript leaks—never a security boundary against build scripts or code execution.
+For sensitive or production repositories, separate credentials at the OS and cryptographic layers:
+
+- **SOPS public-key-only authoring:**
+  Configure `.sops.yaml` with public `age1...` recipients and keep `AGE-SECRET-KEY` out of the agent environment so the agent can encrypt new files or inspect encrypted YAML/JSON key names without holding decryption capability.
+- **OS/sandbox credential separation:**
+  Run agent sessions inside `bwrap`, devcontainers, or VMs with `~/.config/sops/age`, `~/.ssh`, `~/.aws`, and `~/.kube` excluded from the mount namespace, use hardware/socket-confirmed keys (`ssh-add -c` / YubiKey) where host access is required, and delegate production decryption and deploys to GitOps CI.
 
 ---
 

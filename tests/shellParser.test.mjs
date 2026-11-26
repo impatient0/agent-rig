@@ -8,9 +8,9 @@ import {
   parseCdSegment,
   parseNestedCommand,
   extractSubshells,
-  parseStage,
-  parseCommandLists,
+  splitCommandLists,
   splitSegments,
+  hasStdoutRedirect,
 } from '../hooks/lib/shell-parser.mjs';
 
 test('stripHeredocs strips heredoc bodies while ignoring here-strings and quoted markers', () => {
@@ -62,68 +62,28 @@ test('extractSubshells extracts $(...) and backticks outside single quotes', () 
   assert.deepEqual(extractSubshells(cmd), ['cat .env', 'ssh box', 'nested $(inner)']);
 });
 
-test('parseStage cleans redirections from tokens and tracks stdout destinations', () => {
-  const term = parseStage('sops -d secrets.sops.yaml 2>/dev/null');
-  assert.equal(term.bin, 'sops');
-  assert.deepEqual(term.tokens, ['sops', '-d', 'secrets.sops.yaml']);
-  assert.equal(term.stdoutDestination, 'terminal');
-  assert.deepEqual(term.redirections.map((r) => ({ op: r.op, fd: r.fd, target: r.target, isDevNull: r.isDevNull })), [
-    { op: '2>', fd: 2, target: '/dev/null', isDevNull: true },
-  ]);
-
-  const devNull = parseStage('sops -d secrets.sops.yaml >/dev/null 2>&1');
-  assert.deepEqual(devNull.tokens, ['sops', '-d', 'secrets.sops.yaml']);
-  assert.equal(devNull.stdoutDestination, 'devnull');
-  assert.equal(devNull.stdoutTarget, '/dev/null');
-  assert.equal(devNull.redirections[1].op, '2>&1');
-  assert.equal(devNull.redirections[1].isFdDup, true);
-
-  const andGt = parseStage('sops -d secrets.sops.yaml &>/dev/null');
-  assert.equal(andGt.stdoutDestination, 'devnull');
-  assert.equal(andGt.redirections[0].op, '&>');
-  assert.equal(andGt.redirections[0].fd, 'all');
-
-  const toFile = parseStage('sops -d secrets.sops.yaml >> out.yaml');
-  assert.equal(toFile.stdoutDestination, 'file');
-  assert.equal(toFile.stdoutTarget, 'out.yaml');
-  assert.equal(toFile.redirections[0].op, '>>');
-
-  const inputRedir = parseStage('cat<.env');
-  assert.deepEqual(inputRedir.tokens, ['cat']);
-  assert.deepEqual(inputRedir.inputFiles, ['.env']);
-  assert.equal(inputRedir.redirections[0].op, '<');
-
-  const quotedGt = parseStage('grep "a > b" src/app.js');
-  assert.deepEqual(quotedGt.tokens, ['grep', 'a > b', 'src/app.js']);
-  assert.equal(quotedGt.redirections.length, 0);
+test('hasStdoutRedirect detects stdout redirections while ignoring stderr and quoted >', () => {
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml'), false);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml 2>/dev/null'), false);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml 2>&1'), false);
+  assert.equal(hasStdoutRedirect('grep "a > b" src/app.js'), false);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml >/dev/null 2>&1'), true);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml &>/dev/null'), true);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml >> out.yaml'), true);
+  assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml 1>out.yaml'), true);
 });
 
-test('parseCommandLists separates command lists from pipeline stages and respects grouping', () => {
+test('splitCommandLists and splitSegments separate command lists from pipeline stages and respect grouping', () => {
   const cmd = [
     'cd .worktrees/a && sops -d secrets.sops.yaml | jq . > /dev/null; (cat .env |& grep -q KEY)',
     'echo "a && b | c" # comment with | and ;',
   ].join('\n');
 
-  const lists = parseCommandLists(cmd);
+  const lists = splitCommandLists(cmd);
   assert.equal(lists.length, 4);
-
-  assert.equal(lists[0].stages[0].bin, 'cd');
-  assert.equal(lists[1].separatorBefore, '&&');
-  assert.equal(lists[1].stages.length, 2);
-  assert.equal(lists[1].stages[0].bin, 'sops');
-  assert.equal(lists[1].stages[0].pipeOut, '|');
-  assert.equal(lists[1].stages[0].stdoutDestination, 'pipe');
-  assert.equal(lists[1].stages[1].bin, 'jq');
-  assert.equal(lists[1].stages[1].pipeIn, '|');
-  assert.equal(lists[1].stages[1].pipeOut, null);
-  assert.equal(lists[1].stages[1].stdoutDestination, 'devnull');
-
-  assert.equal(lists[2].stages.length, 2);
-  assert.equal(lists[2].stages[0].bin, 'cat');
-  assert.equal(lists[2].stages[0].pipeOut, '|&');
-  assert.equal(lists[2].stages[1].bin, 'grep');
-
-  assert.equal(lists[3].stages[0].bin, 'echo');
-  assert.deepEqual(lists[3].stages[0].tokens, ['echo', 'a && b | c']);
+  assert.deepEqual(lists[0].stages, ['cd .worktrees/a']);
+  assert.deepEqual(lists[1].stages, ['sops -d secrets.sops.yaml', 'jq . > /dev/null']);
+  assert.deepEqual(lists[2].stages, ['cat .env', 'grep -q KEY']);
+  assert.deepEqual(tokenize(lists[3].stages[0]), ['echo', 'a && b | c']);
   assert.equal(splitSegments('a && b | c; d').length, 4);
 });

@@ -1,6 +1,10 @@
+---
+description: Actionability-tiered backlog of upcoming, gated, decision-needed, and unsanctioned work for agent-rig.
+---
+
 # Backlog (`agent-rig`)
 
-<!-- last-doc-audit: 2026-11-18 commit=64682da -->
+<!-- last-doc-audit: 2026-11-27 commit=69adc01 -->
 <!-- Authoring rule: Check docs/adr/ for prior rejections and verify against live code (using a read-only utility research subagent if outside current session context) before inserting any item directly into its actionability tier below. -->
 
 ## Do next

@@ -38,7 +38,8 @@ Written instructions in `AGENTS.md` telling sessions to work in a linked git wor
 
 **Fix:**
 1. `hooks/guard-main-checkout-edits.mjs` intercepts file-edit tools before code files are touched in the main checkout and returns the exact worktree setup command, while permitting direct edits to documentation, backlog, and project context files (`docs/`, `README.md`, `AGENTS.md`).
-2. `.rig/hooks/pre-commit` enforces that the root checkout only accepts merge commits onto `main` (and the initial commit on an unborn repo) or doc-only commits verified by doc linters, while refusing direct code edits and non-merge code commits. ~~\`scripts/git-hooks/pre-merge-commit\`~~ was removed because verified merges now happen cleanly in the root checkout rather than inside a worktree.
+2. `.rig/hooks/pre-commit` enforces that the root checkout only accepts Cold-Verifier-stamped merge commits onto `main` (and the initial commit on an unborn repo), linter-verified doc-only commits, or `.rig/` / vendored harness asset updates, while refusing direct code edits and non-merge code commits.
+   The legacy worktree-merge hook ~~`scripts/git-hooks/pre-merge-commit`~~ was replaced by `.rig/hooks/pre-merge-commit`, which enforces the Cold Verifier stamp gate (`rig verify-stamp`) on auto-committing merges onto `main`/`master`.
 3. Keeping the root checkout attached to `main` as a merge-only trunk for code allows standard operations (`git pull`, `git status`, `git branch -d`) to work natively without detached-`HEAD` friction, while [`skills/merge-to-main/SKILL.md`](../skills/merge-to-main/SKILL.md) merges into `main` directly in the root checkout.
 
 ---
@@ -153,7 +154,7 @@ When a developer works across both rigged and deliberately unrigged repositories
 2. Global rule files placed in `~/.claude/rules/` ([`rules/ui-change-gate.md`](../rules/ui-change-gate.md) and [`rules/contract-change-gate.md`](../rules/contract-change-gate.md)) are injected by Claude Code into the system prompt of every project on the machine, telling the agent to use linked git worktrees and `/dispatch` in repositories that do not use `agent-rig`.
 
 **Fix in [`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md):**
-All three `PreToolUse` guards share canonical rigged-repository detection in `hooks/lib/hook-io.mjs` (`isRiggedRepo`, `isWorktreeRiggedRepo`, and `isDirectoryInRiggedRepo`), immediately allowing commands and edits when the target directory is not inside a rigged repository.
+All four `PreToolUse` guards share canonical rigged-repository detection in `hooks/lib/hook-io.mjs` (`isRiggedRepo`, `isWorktreeRiggedRepo`, and `isDirectoryInRiggedRepo`), immediately allowing commands and edits when the target directory is not inside a rigged repository.
 Gate rules are pruned from global `rules/` directories and vendored per rigged repository under `.rig/rules/`, with `rewriteDocLinks` in `bin/rig.mjs` rewriting global skill and subagent links to `.rig/rules/`.
 
 ---

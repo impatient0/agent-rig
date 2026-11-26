@@ -21,12 +21,12 @@ Where a default convention is too heavy for a small project, the CLI provides op
 `agent-rig` separates **how you work across every project** from **what a specific project is about**:
 
 1. **Global Layer (`rig install`):**
-   Installs all 8 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
+   Installs all 7 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
    Prompts, skills, and agent definitions are statically hydrated with your active model profile from `~/.config/agent-rig/config.json` (layered over the unified preset and model catalog [`templates/profiles.json`](templates/profiles.json) and validated by [`templates/profiles.schema.json`](templates/profiles.schema.json)).
    Running `rig update` or `rig profile use` re-hydrates your harnesses immediately with any changes.
 2. **Per-Project Layer (`rig init`) — Three Team & Solo Adoption Modes:**
    - **Attached Mode (`rig init`, default):**
-     Commits `AGENTS.md` (with a profile-agnostic universal rules block and automated documentation index), [`docs/backlog.md`](docs/backlog.md), [`docs/adr/0001-record-architecture-decisions.md`](docs/adr/0001-record-architecture-decisions.md), `.rig/hooks/pre-commit`, and `.rig/rules/` to the repository.
+     Commits `AGENTS.md` (with a profile-agnostic universal rules block and automated documentation index), [`docs/backlog.md`](docs/backlog.md), [`docs/adr/0001-record-architecture-decisions.md`](docs/adr/0001-record-architecture-decisions.md), `.rig/hooks/pre-commit`, `.rig/hooks/pre-merge-commit`, `.rig/deny`, and `.rig/rules/` to the repository.
      Every developer on the team shares the same repository workflow invariants while using their own global harness installation and personal model profile in `~/.config/agent-rig/config.json` without git conflicts.
    - **Self-Contained Mode (`rig init --self-contained`):**
      Vendors `.rig/bin/rig.mjs`, `.rig/templates/profiles.json`, `.rig/scripts/`, `.rig/hooks/`, and hydrated harness dot-directories (`.gemini/`, `.claude/`, `.codex/`, `.cursor/`) directly into the repository so teammates or CI environments without a global `agent-rig` install run with identical settings out of the box.
@@ -407,4 +407,4 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 npm test
 ```
 
-`npm test` runs the full `node:test` suite (`tests/hookIo.test.mjs`, `tests/shellParser.test.mjs`, `tests/denyPolicy.test.mjs`, `tests/guard-secret-exposure.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-main-checkout-edits.test.mjs`, `tests/guard-symlinked-node-modules.test.mjs`, `tests/gitHooks.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/reflowDocs.test.mjs`, `tests/cli.test.mjs`, `tests/demarcated-stealth-integration.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`), followed by `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs --check`.
+`npm test` runs the full `node:test` suite (`tests/*.test.mjs`: `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/cli.test.mjs`, `tests/demarcated-stealth-integration.test.mjs`, `tests/denyPolicy.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`, `tests/docsIndexCollectionsAndDescriptions.test.mjs`, `tests/gitHooks.test.mjs`, `tests/guard-main-checkout-edits.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-secret-exposure.test.mjs`, `tests/guard-symlinked-node-modules.test.mjs`, `tests/hookIo.test.mjs`, `tests/reflowDocs.test.mjs`, `tests/shellParser.test.mjs`, and `tests/skills.test.mjs`), followed by `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs --check`.

@@ -107,7 +107,7 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
 <!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->
 ## Documentation Index
 
-- [`docs/backlog.md`](docs/backlog.md) — Backlog (`agent-rig`)
+- [`docs/backlog.md`](docs/backlog.md) — Backlog (`agent-rig`) — Actionability-tiered backlog of upcoming, gated, decision-needed, and unsanctioned work for agent-rig.
 - [`docs/field-notes.md`](docs/field-notes.md) — Field Notes: Why Each Mechanism Exists — Empirical rationale and failure-mode measurements for every mechanism in agent-rig.
 - [`docs/adr/0001-record-architecture-decisions.md`](docs/adr/0001-record-architecture-decisions.md) — ADR 0001: Record Architecture Decisions and Dual-Protocol Hook Architecture — Record architectural decisions in docs/adr/ and separate hook payload schema from harness identity.
 - [`docs/adr/0002-two-gear-execution-and-worker-subagent.md`](docs/adr/0002-two-gear-execution-and-worker-subagent.md) — ADR 0002: Two-Gear Execution Model and Isolated Worker Subagent — Two-gear execution model separating interactive pairing from autonomous dispatch with isolated worker subagents.
@@ -123,7 +123,7 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
 `agent-rig` is a subagent-first, platform-agnostic agentic workflow rig providing multi-protocol `PreToolUse` guards, Triage/Worker/Verifier task dispatch, git worktree isolation locks, and documentation graph linters.
 
 - **Test and verification gate** — `npm test` (runs `node --test tests/*.test.mjs`, `scripts/check-doc-links.mjs`, and `scripts/reflow-docs.mjs --check`)
-- **CLI entry point** — `bin/rig.mjs` (`rig install`, `rig update`, `rig profile`, `rig model resolve`, `rig init`, `rig attach`, `rig hook pre-commit`, `rig verify-stamp`, `rig check-docs`, `rig reflow-docs`, `rig status`, `rig eject`)
+- **CLI entry point** — `bin/rig.mjs` (`rig install`, `rig update`, `rig profile`, `rig model resolve`, `rig init`, `rig attach`, `rig hook pre-commit`, `rig allow`, `rig verify-stamp`, `rig check-docs`, `rig reflow-docs`, `rig status`, `rig eject`)
 - **Architecture and empirical rationale** — [`docs/field-notes.md`](docs/field-notes.md), [`docs/adr/0001-record-architecture-decisions.md`](docs/adr/0001-record-architecture-decisions.md), and [`docs/adr/0002-two-gear-execution-and-worker-subagent.md`](docs/adr/0002-two-gear-execution-and-worker-subagent.md)
 - **Active backlog** — [`docs/backlog.md`](docs/backlog.md)
 

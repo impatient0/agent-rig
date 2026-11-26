@@ -5,8 +5,8 @@ description: >-
   "audit docs", "audit documentation", "check doc hygiene", or verify markdown
   graph and backlog consistency. Audits documentation and docs/backlog.md for
   bloat, duplication, stale code claims, ADR rejections, or mixed concerns,
-  checks mechanical link and format gates, and updates the last-doc-audit
-  tracking stamp.
+  checks mechanical link and format gates, updates the last-doc-audit tracking
+  stamp, and commits the documentation changes directly on main.
 ---
 
 # Documentation Graph & Hygiene Audit (`doc-audit`)
@@ -15,6 +15,7 @@ Run both mechanical and semantic checks across the repository's Markdown documen
 <!-- RIG:IF distribution=rig -->
 Apply this skill only inside a rigged repository (`rig status` reports `"mode": "attached"` or `"mode": "self-contained"`).
 <!-- RIG:ENDIF -->
+Because `doc-audit` is strictly a documentation procedure (touching only `docs/`, `AGENTS.md`, and `README.md`), its updates are permitted and committed directly on `main` without creating a separate worktree.
 
 ---
 
@@ -58,6 +59,17 @@ Inspect each file under `docs/` (especially ADRs under [`docs/adr/0001-record-ar
 
 ---
 
+## Step 5 — Direct `main` Commit & Clean-Tree Verification
+
+1. Check `git status --short` after completing Steps 1–4.
+2. If the audit modified any documentation files or updated the tracking stamp, stage those documentation files (`docs/`, `AGENTS.md`, `README.md`) and commit them directly on `main` with a `docs:` Conventional Commit (for example, `docs: audit documentation and update last-doc-audit stamp`) and an `Unmandated-call:` trailer.
+<!-- RIG:IF harness=antigravity -->
+   Run `git commit` unsandboxed (`BypassSandbox: true`) so `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
+<!-- RIG:ENDIF -->
+3. Re-run `git status --short` to confirm the working tree is clean on `main` before returning the audit report (and flag any unexpected uncommitted changes).
+
+---
+
 ## Output Format
 
 Return a documentation audit report using this exact structure:
@@ -69,6 +81,8 @@ Return a documentation audit report using this exact structure:
 - **Link & Anchor Resolution:** PASS | FAIL
 - **One Sentence Per Line:** PASS | FAIL
 - **Audit Stamp Updated:** `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->`
+- **Commit:** `<short-sha>` (or `None — no changes`)
+- **Working Tree State:** CLEAN | DIRTY
 
 ### Mixed Lifecycle Findings
 - None (or `<file>:<line> — <chronological log mixed into stable decision>`)

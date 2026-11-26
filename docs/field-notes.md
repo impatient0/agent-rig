@@ -172,24 +172,32 @@ the demarcated `AGENTS.md` block is 100% harness-agnostic and profile-agnostic, 
 
 ---
 
-## 11. Why Secret & IaC Protection Uses `@defaults` Inheritance, Pipeline Parsing, and Anti-Tamper
+## 11. Why Secret & IaC Guards Are Thin Ergonomic Bump-Stops (And Why Userland DLP Was Superseded)
 
-Real-world infrastructure repositories exposed four failure modes that prompt-only guidance (such as [`skills/secure-credential-handoff/SKILL.md`](../skills/secure-credential-handoff/SKILL.md)) and naive shell regexes could not prevent:
+### Why the Thin `.rig/deny` Bump-Stop Exists
 
-1. **Stale Pre-Seeded Policies vs. `@defaults` Inheritance:**
-   Hardcoding un-overridable path rules in hook scripts breaks legitimate workflows such as test certificate fixtures or unprompted `kubectl get` / `terraform plan` in staging repositories.
-   Conversely, copy-seeding dozens of default globs directly into every project's `.rig/deny` repeats the stale-config failure mode from Section 10—freezing existing repositories on outdated protections whenever upstream `agent-rig` adds new secret globs or remote rules.
-   Seeding `.rig/deny` with a single `@defaults` directive (resolving `templates/deny.default` at runtime under `.gitignore` last-match-wins precedence) lets repositories inherit upstream updates automatically via `rig update`, while supporting `!pattern` / `!@category:id` overrides, `.rig/deny.local`, and blank-slate deletion of `@defaults`.
-2. **Pipe-Blind Shell Splitting vs. Pipeline-Aware `sops -d` Parsing:**
-   Splitting shell commands indiscriminately on `|` erases pipeline stage boundaries and output redirections needed to tell safe validation apart from credential leaks.
-   Validating that a SOPS file decrypts cleanly (`sops -d secrets.sops.yaml >/dev/null`) emits zero bytes to the transcript, whereas `sops -d secrets.sops.yaml` or `sops -d secrets.sops.yaml | jq .` writes decrypted secrets to stdout and `sops -d secrets.sops.yaml | my-consumer` hands stdout to an uninspected consumer.
-   Extracting a shared pipeline-aware parser in `hooks/lib/shell-parser.mjs` lets `hooks/guard-secret-exposure.mjs` allow `/dev/null` validation, deny terminal stdout and text-printer sinks, and prompt (`ask`) on non-echoing pipes or file redirections.
-3. **`$HOME` Host-Credential Gating Under ADR 0004:**
-   Checking only whether a target file path lives inside a rigged repository misses the common exfiltration path where an agent inside a rigged session runs `read_file ~/.ssh/id_ed25519` or `cat ~/.aws/credentials`.
-   Evaluating `isDirectoryInRiggedRepo(cwd) || (targetPath && isDirectoryInRiggedRepo(targetPath))` blocks rigged sessions from reading `$HOME` credential stores while preserving [`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md) zero-interference inside unrigged repositories.
-4. **Hardcoded Anti-Tamper Protection of `.rig/deny` and `.rig/deny.local`:**
-   Because `.rig/deny` supports `!pattern` negations and blank-slate deletion of `@defaults`, an autonomous agent blocked from reading `.env` or running `terraform apply` could otherwise edit `.rig/deny` first and retry.
-   Both file-edit tools (`edit_file`/`write_file`/`Edit`/`Write`) and shell write/in-place-edit/delete commands targeting `.rig/deny` or `.rig/deny.local` are unconditionally refused (`deny`) to agent tools, while remaining freely editable by humans in their editor or terminal.
+Cold sessions and isolated Worker subagents debugging authentication or infrastructure failures routinely read `.env`, inspect `~/.ssh/id_*`, or run `sops -d` to stdout before activating [`skills/secure-credential-handoff/SKILL.md`](../skills/secure-credential-handoff/SKILL.md), permanently recording plaintext values in session transcripts.
+Two mechanisms from [`docs/adr/0006-configurable-deny-policy-and-secops-guards.md`](adr/0006-configurable-deny-policy-and-secops-guards.md) proved essential and survived intact in [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md):
 
-**Fix in [`docs/adr/0006-configurable-deny-policy-and-secops-guards.md`](adr/0006-configurable-deny-policy-and-secops-guards.md):**
-`hooks/lib/shell-parser.mjs`, `hooks/lib/deny-policy.mjs`, `hooks/guard-secret-exposure.mjs`, and `hooks/guard-remote-mutation.mjs` enforce configurable secret hygiene and token-aware IaC/remote prompts across Antigravity and Claude Code while keeping unrigged repositories isolated.
+1. **`@defaults` inheritance over copy-seeding:**
+   Hardcoding un-overridable paths in hook scripts breaks legitimate test fixtures, while copy-seeding dozens of globs into every repository's `.rig/deny` repeats the stale-config drift from Section 10. Seeding `.rig/deny` with a single `@defaults` directive (evaluating `templates/deny.default` top-to-bottom under `.gitignore` last-match-wins precedence) lets repositories inherit upstream updates via `rig update` while supporting `!pattern` exemptions, gitignored `.rig/deny.local`, and blank-slate deletion of `@defaults`.
+2. **`$HOME` session-level gating under ADR 0004:**
+   Checking only whether a target file resides inside a rigged repository misses `read_file ~/.ssh/id_ed25519` or `cat ~/.aws/credentials` executed from a rigged session.
+   Gating `hooks/guard-secret-exposure.mjs` on `isDirectoryInRiggedRepo(cwd) || (targetPath && isDirectoryInRiggedRepo(targetPath, cwd))` blocks rigged sessions from accidentally reading `$HOME` credential stores while preserving [`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md) zero-interference inside unrigged repositories.
+3. **Plain config-file protection for `.rig/deny`:**
+   Just as `hooks/guard-main-checkout-edits.mjs` protects managed `AGENTS.md` blocks, it refuses `edit_file`/`write_file`/`Edit`/`Write` calls targeting `.rig/deny` or `.rig/deny.local` so autonomous agents do not silently edit project configuration to bypass a bump-stop.
+
+### Post-Mortem: Why ADR 0006 Userland DLP Was Superseded by ADR 0007
+
+Implementing [`docs/adr/0006-configurable-deny-policy-and-secops-guards.md`](adr/0006-configurable-deny-policy-and-secops-guards.md) grew `hooks/` to over 5,300 lines of JavaScript (~4,400 lines across userland DLP, 512 KiB content-header sniffing, deep shell pipeline/fd analyzers, shell anti-tamper heuristics, and 16 `@content:*`, `@shell:*`, and `@remote:*` rule switches).
+Real-session evaluation revealed three decisive failures:
+
+1. **Self-blocking false positives alongside trivial single-line bypasses:**
+   The `@content:private-key` header sniffer blocked `read_file` on `tests/guard-secret-exposure.test.mjs` itself because the test fixture strings matched its `PRIVATE KEY` regex, while any allowed `Makefile` target, test runner (`npm test`), or language runtime (`node -e`, `python3 -c`) bypassed static `PreToolUse` Bash string parsing in a single line.
+2. **Risk compensation ("false sense of security"):**
+   Framing `agent-rig` with "SecOps", content-header DLP, and shell anti-tamper locks made static argument hooks resemble an OS security boundary (like AppArmor or OPA), encouraging users to run autonomous agents inside the same OS account and filesystem namespace as unlocked production `age`, `ssh`, and cloud credentials—where a fat-tailed leak to stdout is irreversible.
+3. **Disproportionate parser maintenance:**
+   Maintaining custom CLI flag tables and deep pipeline AST heuristics duplicated capabilities that belong in OS kernel sandboxes (`bwrap`, devcontainers, Landlock/Seatbelt) and native harness permission lists.
+
+**Fix in [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md):**
+`hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~255 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.

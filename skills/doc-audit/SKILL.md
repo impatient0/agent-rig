@@ -32,7 +32,7 @@ Fix any broken relative links, missing `#fragment` anchors, orphaned files under
 
 ## Step 2 — Detect "Two Documents in One File"
 
-Inspect each file under `docs/` (especially ADRs under [`docs/adr/0001-record-architecture-decisions.md`](../../docs/adr/0001-record-architecture-decisions.md)) for mixed lifecycles:
+Inspect each file under `docs/` (especially ADRs under `docs/adr/`) and `# Project Context` in `AGENTS.md` for mixed lifecycles:
 - **Stable invariants & decisions** belong in ADRs or `AGENTS.md`.
 - **Chronological implementation diaries** ("Slice 1 did X, Slice 2 changed Y") belong in commit history or `docs/implementation-notes/`, never appended indefinitely to an ADR.
 
@@ -40,13 +40,24 @@ Inspect each file under `docs/` (especially ADRs under [`docs/adr/0001-record-ar
 
 ## Step 3 — Deduplicate & Ground Docs and Backlog Against Code
 
-1. Search for rules or architectural claims stated in more than one document;
-   keep the canonical statement in one place and link to it from the others.
-2. Verify every behavioral claim in `README.md`, `AGENTS.md`, and `docs/` against the current implementation files on disk.
+1. Search for rules, diagrams, or architectural claims stated in more than one document;
+   keep the canonical statement in one place and link to it from the others, respecting the repository truth hierarchy (`docs/` >> code >> `README.md`):
+   - **`docs/adr/` (normative root):**
+     owns architectural decisions, contracts, schemas, invariants, and rejected alternatives;
+     must remain self-contained and never link outward to `README.md` or [`docs/backlog.md`](../../docs/backlog.md) for normative details.
+   - **`AGENTS.md` (`# Project Context`):**
+     owns operational facts (build/test commands, environment caveats, concise guardrails) and links *inward* to `docs/adr/`;
+     if `AGENTS.md` accumulates architectural specifications missing from `docs/adr/`, promote the full specification into the governing ADR and leave a concise guardrail plus link in `AGENTS.md`.
+   - **`README.md` (human overview):**
+     summarizes capabilities and layout and links *inward* to `docs/adr/` and `AGENTS.md`.
+   - **[`docs/backlog.md`](../../docs/backlog.md) (work queue):**
+     holds unlanded work only and links *inward* to `docs/adr/`.
+2. Verify every behavioral claim in `README.md`, `AGENTS.md`, and `docs/` against the current implementation files on disk (flagging any contradiction between `docs/` and live code as explicit drift to resolve rather than silently rewriting normative ADRs to match accidental bugs).
 3. Audit [`docs/backlog.md`](../../docs/backlog.md) against `docs/adr/` and live code:
    - Remove or move to `Not sanctioned` any item whose proposal was rejected in an ADR under `docs/adr/` (citing the ADR).
    - Prune any item that has already been implemented or made obsolete in the live codebase.
-   - Re-validate every remaining item's actionability tier (`Do next`, `Ready, unblocked`, `Gated on an in-flight milestone`, `Needs a decision`, `Waiting on an external trigger`, `Not sanctioned`) so items whose blockers have landed or whose decisions were settled in an ADR are promoted accurately.
+   - Re-validate every remaining item's actionability tier (`Do next`, `Ready, unblocked`, `Gated on an in-flight milestone`, `Needs a decision`, `Waiting on an external trigger`, `Not sanctioned`) bidirectionally:
+     promote items whose blockers have landed or whose decisions were settled in an ADR, and demote any item in `Do next` or `Ready, unblocked` that still depends on unlanded in-repo work (into `Gated on an in-flight milestone`) or carries unresolved product or architectural questions (into `Needs a decision`).
 
 ---
 
@@ -55,7 +66,15 @@ Inspect each file under `docs/` (especially ADRs under [`docs/adr/0001-record-ar
 1. Ensure permanent documentation files under `docs/` provide a concise, single-sentence frontmatter `description` (`--- ... description: ... ---`) so the generated documentation index in `AGENTS.md` explains each document's purpose without opening it.
 2. When a topic directory under `docs/` grows to contain multiple related documents, organize it as a collection by placing a `README.md` with `collection: true` and a `description` in its frontmatter.
    The parent index will emit a single entry pointing to that `README.md`, which automatically maintains its own local documentation index block covering member documents and sub-collections.
-3. Update the `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->` tracking stamp at the top of [`docs/backlog.md`](../../docs/backlog.md) to the current date and `git rev-parse --short HEAD`, then re-run the mechanical linters from Step 1 to confirm a clean pass.
+3. Update the `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->` tracking stamp at the top of [`docs/backlog.md`](../../docs/backlog.md) to the current date and `git rev-parse --short HEAD`.
+<!-- RIG:IF distribution=rig -->
+4. If Step 4 created any new documentation or collection `README.md` files, stage them first (`git add`) so tracked-link verification sees them, then run `rig reflow-docs` and `rig check-docs --fix` to refresh managed `AGENT-RIG:DOCS` index blocks, and confirm a clean pass with `rig check-docs` and `rig reflow-docs --check`.
+<!-- RIG:ELSE -->
+4. If Step 4 created any new documentation or collection `README.md` files, stage them first (`git add`) so tracked-link verification sees them, then run `node scripts/reflow-docs.mjs` and `node scripts/check-doc-links.mjs --fix` to refresh managed `AGENT-RIG:DOCS` index blocks, and confirm a clean pass with `node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check`.
+<!-- RIG:ENDIF -->
+<!-- RIG:IF harness=antigravity -->
+   Run `git add` unsandboxed (`BypassSandbox: true`) when staging newly created files, since `.git/` is read-only inside the sandbox.
+<!-- RIG:ENDIF -->
 
 ---
 
@@ -64,7 +83,7 @@ Inspect each file under `docs/` (especially ADRs under [`docs/adr/0001-record-ar
 1. Check `git status --short` after completing Steps 1–4.
 2. If the audit modified any documentation files or updated the tracking stamp, stage those documentation files (`docs/`, `AGENTS.md`, `README.md`) and commit them directly on `main` with a `docs:` Conventional Commit (for example, `docs: audit documentation and update last-doc-audit stamp`) and an `Unmandated-call:` trailer.
 <!-- RIG:IF harness=antigravity -->
-   Run `git commit` unsandboxed (`BypassSandbox: true`) so `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
+   Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/index.lock` and `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
 <!-- RIG:ENDIF -->
 3. Re-run `git status --short` to confirm the working tree is clean on `main` before returning the audit report (and flag any unexpected uncommitted changes).
 

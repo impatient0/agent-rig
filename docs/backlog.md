@@ -70,6 +70,10 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Waiting on an external trigger
 <!-- Blocked on an upstream release, real-world usage data, or a measured bottleneck; must state the trigger metric or event. -->
 
+- **CLI `rig --version` flag and `.rig/` `schemaVersion` manifest stamp:**
+  `rig status` and `rig update` currently detect rigging drift mechanically via byte-for-byte and post-hydration comparison against `RIG_ROOT` without storing a version stamp in target repositories.
+  Add a `rig --version` flag in `bin/rig.mjs` (printing the `package.json` version and short git SHA when running from a checkout) and an optional integer `schemaVersion` stamp under `.rig/` only when triggered by formal published npm releases requiring external bug triage without a local `RIG_ROOT`, or by a non-idempotent breaking migration for user-editable files such as `.rig/deny`.
+
 - **Optional Playwright `browser-driver` plugin/skill:**
   Re-introduce the headless Playwright REPL skill only if Antigravity's native browser tools prove insufficient for deterministic geometry verification in real projects.
 

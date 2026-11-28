@@ -1772,13 +1772,14 @@ function checkDirPending(srcDir, destDir, resolvedProfile, options, pendingFiles
   }
 }
 
-export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = RIG_ROOT } = {}) {
+export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = RIG_ROOT, homeDir = null } = {}) {
   const dir = path.resolve(targetDir);
   if (!existsSync(dir)) {
     return { dir, hasPendingUpdates: false, pendingFiles: [] };
   }
 
   const isRigRoot = isSamePath(dir, rigRoot);
+  const profileOpts = homeDir ? { rigRoot, homeDir } : { rigRoot };
   const pendingFiles = [];
 
   const legacyPreCommit = path.join(dir, 'scripts/git-hooks/pre-commit');
@@ -1805,7 +1806,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
   if (shouldWriteRigHook || existsSync(path.join(dir, '.rig/hooks/pre-commit'))) {
     const targetPreCommit = path.join(dir, '.rig/hooks/pre-commit');
     const srcPreCommit = path.join(rigRoot, '.rig/hooks/pre-commit');
-    if (checkFilePending(srcPreCommit, targetPreCommit)) {
+    if (checkFilePending(srcPreCommit, targetPreCommit) || currentHooksPath === 'scripts/git-hooks') {
       pendingFiles.push(targetPreCommit);
     }
     const targetPreMergeCommit = path.join(dir, '.rig/hooks/pre-merge-commit');
@@ -1822,11 +1823,37 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
       const { block, hasBlock } = extractManagedAgentsBlock(content);
       if (isRigRoot || isRiggedRepo(dir) || hasBlock) {
         const tHarness = harness || detectRepoHarness(dir) || 'antigravity';
-        const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+        const resolvedProfile = resolveProfile(tHarness, profileOpts);
         const isSelf = isRigRoot || isSelfContainedRepo(dir);
         const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: isSelf });
-        if (!hasBlock || block.trim() !== expectedBlock.trim()) {
+        const docsBlock = buildDocsIndexBlock(dir);
+        const updated = mergeManagedAgentsFile(content, expectedBlock, '', docsBlock);
+        if (!hasBlock || block.trim() !== expectedBlock.trim() || updated !== content) {
           pendingFiles.push(agentsPath);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const docsDir = path.join(dir, 'docs');
+  if (existsSync(docsDir)) {
+    try {
+      if (statSync(docsDir).isDirectory()) {
+        const colDirs = findCollectionDirs(docsDir);
+        for (const cDir of colDirs) {
+          const readmePath = path.join(cDir, 'README.md');
+          if (existsSync(readmePath)) {
+            const existing = readFileSync(readmePath, 'utf8');
+            const expectedBlock = buildCollectionDocsIndexBlock(cDir, dir);
+            if (expectedBlock) {
+              const updated = updateDocManagedDocsBlock(existing, expectedBlock);
+              if (updated !== existing) {
+                pendingFiles.push(readmePath);
+              }
+            }
+          }
         }
       }
     } catch {
@@ -1852,6 +1879,12 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
           pendingFiles.push(destPath);
         }
       }
+      for (const legacyTpl of ['models.json', 'rig-config.default.json']) {
+        const legacyDest = path.join(dir, '.rig/templates', legacyTpl);
+        if (existsSync(legacyDest)) {
+          pendingFiles.push(legacyDest);
+        }
+      }
     }
 
     const dotHarnessMap = {
@@ -1875,7 +1908,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
       for (const tHarness of targetHarnesses) {
         const dotDirName = { antigravity: '.gemini', claude: '.claude', codex: '.codex', cursor: '.cursor' }[tHarness] || ('.' + tHarness);
         const dotDir = path.join(dir, dotDirName);
-        const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+        const resolvedProfile = resolveProfile(tHarness, profileOpts);
         const skillsDir = path.join(rigRoot, 'skills');
         if (existsSync(skillsDir)) {
           const validSkills = listSkills(skillsDir);
@@ -1939,7 +1972,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
       }
     } else if (existsSync(path.join(dir, 'skills'))) {
       const tHarness = harness || detectRepoHarness(dir) || 'claude';
-      const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+      const resolvedProfile = resolveProfile(tHarness, profileOpts);
       const skillsDir = path.join(rigRoot, 'skills');
       if (existsSync(skillsDir)) {
         const validSkills = listSkills(skillsDir);
@@ -2142,13 +2175,14 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
   }
 
   const agentsPath = path.join(dir, 'AGENTS.md');
+  const profileOpts = homeDir ? { rigRoot, homeDir } : { rigRoot };
   if (existsSync(agentsPath)) {
     try {
       const existing = readFileSync(agentsPath, 'utf8');
       const { hasBlock } = extractManagedAgentsBlock(existing);
       if (isRigRoot || isRiggedRepo(dir) || hasBlock) {
         const tHarness = harness || detectRepoHarness(dir) || 'antigravity';
-        const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+        const resolvedProfile = resolveProfile(tHarness, profileOpts);
         const isSelf = isRigRoot || isSelfContainedRepo(dir);
         const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: isSelf });
         const docsBlock = buildDocsIndexBlock(dir);
@@ -2308,7 +2342,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       for (const tHarness of targetHarnesses) {
         const dotDirName = { antigravity: '.gemini', claude: '.claude', codex: '.codex', cursor: '.cursor' }[tHarness] || ('.' + tHarness);
         const dotDir = path.join(dir, dotDirName);
-        const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+        const resolvedProfile = resolveProfile(tHarness, profileOpts);
         const skillsDir = path.join(rigRoot, 'skills');
         const validSkills = listSkills(skillsDir);
         for (const skill of validSkills) {
@@ -2398,7 +2432,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       }
     } else if (existsSync(path.join(dir, 'skills'))) {
       const tHarness = harness || detectRepoHarness(dir) || 'claude';
-      const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+      const resolvedProfile = resolveProfile(tHarness, profileOpts);
       const skillsDir = path.join(rigRoot, 'skills');
       const validSkills = listSkills(skillsDir);
       for (const skill of validSkills) {
@@ -2585,6 +2619,7 @@ export function updateRig({
   const globalRes = installRig({ homeDir, harnesses, force: false, rigRoot, nodeBin: resolvedNodeBin });
 
   let updatedRepos = [];
+  let upToDateRepos = [];
   let skippedRepos = [];
   let pendingRepos = [];
   let warnings = [];
@@ -2592,9 +2627,11 @@ export function updateRig({
 
   if (!repoDir && !allRepos) {
     for (const r of (state.initializedRepos || []).filter((p) => existsSync(p))) {
-      const pending = checkRepoPendingUpdates(r, { harness, rigRoot });
+      const pending = checkRepoPendingUpdates(r, { harness, rigRoot, homeDir });
       if (pending.hasPendingUpdates) {
         pendingRepos.push(pending);
+      } else {
+        upToDateRepos.push({ dir: r });
       }
     }
     notice =
@@ -2607,6 +2644,11 @@ export function updateRig({
       : (state.initializedRepos || []).filter((r) => existsSync(r));
 
     for (const r of targetRepos) {
+      const pending = checkRepoPendingUpdates(r, { harness, rigRoot, homeDir });
+      if (!pending.hasPendingUpdates) {
+        upToDateRepos.push({ dir: r });
+        continue;
+      }
       const check = validateRepoCleanForUpdate(r);
       if (!check.ok) {
         skippedRepos.push({ dir: r, reason: check.reason, warning: check.message });
@@ -2628,6 +2670,7 @@ export function updateRig({
   return {
     ...globalRes,
     updatedRepos,
+    upToDateRepos,
     skippedRepos,
     pendingRepos,
     warnings,
@@ -3812,9 +3855,19 @@ export function statusRepo(targetDir = process.cwd(), { homeDir = homedir(), rig
   const skillsEffective = mode === 'unrigged' ? skillsLocal : [...new Set([...skillsLocal, ...globalSkills])].sort();
   const hooksEffective = mode === 'unrigged' ? hooksLocal : [...new Set([...hooksLocal, ...hooksGlobal])].sort();
 
+  let upToDate = null;
+  let pendingUpdates = [];
+  if (mode !== 'unrigged') {
+    const pending = checkRepoPendingUpdates(dir, { rigRoot, homeDir });
+    upToDate = !pending.hasPendingUpdates;
+    pendingUpdates = pending.pendingFiles.map((f) => path.relative(dir, f).replace(/\\/g, '/'));
+  }
+
   return {
     dir,
     mode,
+    upToDate,
+    pendingUpdates,
     hasAgentsMd: existsSync(path.join(dir, 'AGENTS.md')),
     hasBacklog: existsSync(path.join(dir, 'docs/backlog.md')),
     gitHooksPath,
@@ -4262,7 +4315,9 @@ async function main() {
     const harness = hIdx !== -1 ? (args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1]) : null;
     const res = updateRig({ homeDir, repoDir, allRepos, harness });
     console.log(`rig update: synced [${res.installedHarnesses.join(', ')}]`);
-    console.log(`  new links: ${res.linked.length}, pruned dangling: ${res.pruned.length}, repos refreshed: ${res.updatedRepos.length}`);
+    console.log(
+      `  new links: ${res.linked.length}, pruned dangling: ${res.pruned.length}, repos refreshed: ${res.updatedRepos.length}, up to date: ${res.upToDateRepos.length}`,
+    );
     for (const w of res.warnings) {
       console.warn(w);
     }

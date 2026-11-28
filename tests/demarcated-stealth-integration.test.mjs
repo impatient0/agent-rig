@@ -158,10 +158,11 @@ test('integration: rig update refreshes the demarcated AGENTS.md block and auto-
       assert.doesNotMatch(refreshedContent, /Outdated signature v0/);
       assert.match(refreshedContent, /Do not edit between AGENT-RIG:START and AGENT-RIG:END/);
 
-      // Idempotent: running again produces no commit
+      // Idempotent: running again short-circuits as up to date and produces no commit
       const noopRes = updateRig({ homeDir: fakeHome, repoDir: repo, rigRoot: RIG_ROOT });
-      assert.equal(noopRes.updatedRepos.length, 1);
-      assert.equal(noopRes.updatedRepos[0].committed, false);
+      assert.equal(noopRes.updatedRepos.length, 0);
+      assert.equal(noopRes.upToDateRepos.length, 1);
+      assert.equal(noopRes.upToDateRepos[0].dir, repo);
       assert.equal(gitCmd(repo, env, 'rev-parse', 'HEAD').stdout.trim(), afterUpdateSha);
     } finally {
       process.env = origEnv;

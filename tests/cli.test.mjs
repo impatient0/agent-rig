@@ -1735,26 +1735,50 @@ test('updateRig selective execution: allRepos and repoDir update clean repos and
     spawnSync('git', ['-C', cleanRepo, 'add', '.rig/hooks/pre-commit']);
     spawnSync('git', ['-C', cleanRepo, 'commit', '-m', 'chore: outdated hook']);
 
-    // 1. Default updateRig: inspects all 3, mutates none, returns notice
+    // 1. Default updateRig: inspects all 3, mutates none, returns notice and up-to-date list
     const defRes = updateRig({ homeDir: fakeHome });
     assert.equal(defRes.updatedRepos.length, 0);
     assert.equal(defRes.skippedRepos.length, 0);
     assert.equal(defRes.pendingRepos.length, 1);
     assert.equal(defRes.pendingRepos[0].dir, cleanRepo);
+    assert.equal(defRes.upToDateRepos.length, 2);
     assert.match(defRes.notice, /have pending agent-rig updates/);
     assert.match(readFileSync(path.join(cleanRepo, '.rig/hooks/pre-commit'), 'utf8'), /# outdated/);
 
-    // 2. updateRig with repoDir targeting dirtyRepo -> skipped with warning
+    // 1b. Up-to-date dirty and non-main repos short-circuit cleanly with zero warnings
+    const upToDateDirtyRes = updateRig({ homeDir: fakeHome, repoDir: dirtyRepo });
+    assert.equal(upToDateDirtyRes.updatedRepos.length, 0);
+    assert.equal(upToDateDirtyRes.skippedRepos.length, 0);
+    assert.equal(upToDateDirtyRes.warnings.length, 0);
+    assert.equal(upToDateDirtyRes.upToDateRepos.length, 1);
+    assert.equal(upToDateDirtyRes.upToDateRepos[0].dir, dirtyRepo);
+
+    const upToDateBranchRes = updateRig({ homeDir: fakeHome, repoDir: branchRepo });
+    assert.equal(upToDateBranchRes.updatedRepos.length, 0);
+    assert.equal(upToDateBranchRes.skippedRepos.length, 0);
+    assert.equal(upToDateBranchRes.warnings.length, 0);
+    assert.equal(upToDateBranchRes.upToDateRepos.length, 1);
+    assert.equal(upToDateBranchRes.upToDateRepos[0].dir, branchRepo);
+
+    // Introduce pending updates in dirtyRepo and branchRepo so cleanliness/branch guards trigger
+    writeFileSync(path.join(dirtyRepo, '.rig/hooks/pre-commit'), '#!/bin/sh\n# outdated dirty\n');
+    writeFileSync(path.join(branchRepo, '.rig/hooks/pre-commit'), '#!/bin/sh\n# outdated branch\n');
+    spawnSync('git', ['-C', branchRepo, 'add', '.rig/hooks/pre-commit']);
+    spawnSync('git', ['-C', branchRepo, 'commit', '-m', 'chore: outdated hook on branch']);
+
+    // 2. updateRig with repoDir targeting dirtyRepo (with pending updates) -> skipped with warning
     const targetDirtyRes = updateRig({ homeDir: fakeHome, repoDir: dirtyRepo });
     assert.equal(targetDirtyRes.updatedRepos.length, 0);
+    assert.equal(targetDirtyRes.upToDateRepos.length, 0);
     assert.equal(targetDirtyRes.skippedRepos.length, 1);
     assert.equal(targetDirtyRes.skippedRepos[0].reason, 'dirty');
     assert.equal(targetDirtyRes.warnings.length, 1);
     assert.match(targetDirtyRes.warnings[0], /working tree has uncommitted changes/);
 
-    // 3. updateRig with repoDir targeting branchRepo -> skipped with warning
+    // 3. updateRig with repoDir targeting branchRepo (with pending updates) -> skipped with warning
     const targetBranchRes = updateRig({ homeDir: fakeHome, repoDir: branchRepo });
     assert.equal(targetBranchRes.updatedRepos.length, 0);
+    assert.equal(targetBranchRes.upToDateRepos.length, 0);
     assert.equal(targetBranchRes.skippedRepos.length, 1);
     assert.equal(targetBranchRes.skippedRepos[0].reason, 'non-main-branch');
     assert.equal(targetBranchRes.warnings.length, 1);
@@ -1763,6 +1787,7 @@ test('updateRig selective execution: allRepos and repoDir update clean repos and
     // 4. updateRig with repoDir targeting cleanRepo -> updated and auto-committed
     const targetCleanRes = updateRig({ homeDir: fakeHome, repoDir: cleanRepo });
     assert.equal(targetCleanRes.updatedRepos.length, 1);
+    assert.equal(targetCleanRes.upToDateRepos.length, 0);
     assert.equal(targetCleanRes.skippedRepos.length, 0);
     assert.equal(targetCleanRes.warnings.length, 0);
     assert.doesNotMatch(readFileSync(path.join(cleanRepo, '.rig/hooks/pre-commit'), 'utf8'), /# outdated/);
@@ -1776,12 +1801,22 @@ test('updateRig selective execution: allRepos and repoDir update clean repos and
     assert.match(lastCommitMsg, /chore\(rig\): update agent-rig repository assets/);
     assert.match(lastCommitMsg, /Unmandated-call: none/);
 
-    // Calling updateRig again when repo has no changes does not create an empty commit
+    // Calling updateRig again when repo has no pending updates short-circuits as up to date
     const noopRes = updateRig({ homeDir: fakeHome, repoDir: cleanRepo });
-    assert.equal(noopRes.updatedRepos.length, 1);
-    assert.equal(noopRes.updatedRepos[0].committed, false);
+    assert.equal(noopRes.updatedRepos.length, 0);
+    assert.equal(noopRes.upToDateRepos.length, 1);
+    assert.equal(noopRes.upToDateRepos[0].dir, cleanRepo);
     const noopCommitMsg = spawnSync('git', ['-C', cleanRepo, 'log', '-1', '--pretty=%B'], { encoding: 'utf8' }).stdout.trim();
     assert.equal(noopCommitMsg, lastCommitMsg);
+
+    // CLI output reports no-op updates explicitly as up to date
+    const cliNoop = spawnSync(
+      process.execPath,
+      [path.join(RIG_ROOT, 'bin/rig.mjs'), 'update', '--repo', cleanRepo, '--home', fakeHome],
+      { encoding: 'utf8' },
+    );
+    assert.equal(cliNoop.status, 0, cliNoop.stderr);
+    assert.match(cliNoop.stdout, /repos refreshed: 0, up to date: 1/);
 
     // 5. updateRig with allRepos: true -> cleanRepo updated and auto-committed, branchRepo and dirtyRepo skipped
     // Outdate cleanRepo again to re-test allRepos
@@ -2259,6 +2294,8 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     writeFileSync(path.join(unriggedRepo, 'AGENTS.md'), '# Custom Unrigged Project Instructions\n');
     const unriggedStatus = statusRepo(unriggedRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot });
     assert.equal(unriggedStatus.mode, 'unrigged');
+    assert.equal(unriggedStatus.upToDate, null);
+    assert.deepEqual(unriggedStatus.pendingUpdates, []);
     assert.equal(unriggedStatus.hasAgentsMd, true);
     rmSync(path.join(unriggedRepo, 'AGENTS.md'), { force: true });
     assert.equal(statusRepo(unriggedRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot }).hasAgentsMd, false);
@@ -2341,6 +2378,53 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     rmSync(fakeRigRoot, { recursive: true, force: true });
     rmSync(attachedRepo, { recursive: true, force: true });
     rmSync(unriggedRepo, { recursive: true, force: true });
+  }
+});
+
+test('statusRepo reports upToDate and repo-relative pendingUpdates for rigged repositories', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-status-drift-home-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-status-drift-repo-'));
+  try {
+    mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
+    installRig({ homeDir: fakeHome, harnesses: ['antigravity'] });
+
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+    spawnSync('git', ['-C', repo, 'config', 'user.email', 'test@example.com']);
+    spawnSync('git', ['-C', repo, 'config', 'user.name', 'Test']);
+    initRepo(repo, { selfContained: false, worktrees: true, homeDir: fakeHome });
+
+    // 1. Freshly initialized repo is up to date
+    const freshStatus = statusRepo(repo, { homeDir: fakeHome, rigRoot: RIG_ROOT });
+    assert.equal(freshStatus.mode, 'self-contained');
+    assert.equal(freshStatus.upToDate, true);
+    assert.deepEqual(freshStatus.pendingUpdates, []);
+
+    // 2. Modifying a managed hook flags drift with repo-relative POSIX paths
+    writeFileSync(path.join(repo, '.rig/hooks/pre-commit'), '#!/bin/sh\n# tampered\n');
+    const tamperedHookStatus = statusRepo(repo, { homeDir: fakeHome, rigRoot: RIG_ROOT });
+    assert.equal(tamperedHookStatus.upToDate, false);
+    assert.deepEqual(tamperedHookStatus.pendingUpdates, ['.rig/hooks/pre-commit']);
+
+    // 3. Adding an unindexed doc flags stale AGENT-RIG:DOCS block in AGENTS.md
+    writeFileSync(path.join(repo, 'docs', 'new-guide.md'), '# New Guide\n\nSummary line.\n');
+    const staleDocsStatus = statusRepo(repo, { homeDir: fakeHome, rigRoot: RIG_ROOT });
+    assert.equal(staleDocsStatus.upToDate, false);
+    assert.ok(staleDocsStatus.pendingUpdates.includes('.rig/hooks/pre-commit'));
+    assert.ok(staleDocsStatus.pendingUpdates.includes('AGENTS.md'));
+
+    // 4. Updating restores upToDate: true
+    spawnSync('git', ['-C', repo, 'add', '-A']);
+    spawnSync('git', ['-C', repo, 'commit', '--no-verify', '-m', 'chore: drift snapshot']);
+    const updRes = updateRig({ homeDir: fakeHome, repoDir: repo, rigRoot: RIG_ROOT });
+    assert.equal(updRes.updatedRepos.length, 1);
+    assert.equal(updRes.upToDateRepos.length, 0);
+
+    const cleanStatus = statusRepo(repo, { homeDir: fakeHome, rigRoot: RIG_ROOT });
+    assert.equal(cleanStatus.upToDate, true);
+    assert.deepEqual(cleanStatus.pendingUpdates, []);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });
 

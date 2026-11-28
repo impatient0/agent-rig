@@ -39,7 +39,7 @@ Because `wrap-up` is strictly a documentation and project-context procedure (tou
 Scan the session from the first turn to the last for three categories of durable knowledge that would otherwise vanish when the conversation closes:
 
 1. **Architectural decisions & rejected alternatives (`docs/adr/`):**
-   - If the session settled a durable design choice or ruled out a plausible approach, record it in an ADR under [`docs/adr/0001-record-architecture-decisions.md`](../../docs/adr/0001-record-architecture-decisions.md) (or a new numbered ADR file under `docs/adr/` with a concise frontmatter `description`) so future sessions do not re-litigate it.
+   - If the session settled a durable design choice or ruled out a plausible approach, record or update it in the governing ADR under `docs/adr/` (creating a new numbered ADR file with a concise frontmatter `description` when no existing ADR owns the concern) so future sessions do not re-litigate it.
 2. **Backlog drift reconciliation & author-time placement ([`docs/backlog.md`](../../docs/backlog.md)):**
    - **Prune & re-tier existing items for passive drift:**
      Remove any backlog items completed during the session or wave;
@@ -59,6 +59,7 @@ Scan the session from the first turn to the last for three categories of durable
      - **`Not sanctioned`** — Recorded so the idea is not forgotten, but explicitly out of scope unless priorities change.
 3. **Cross-session project context & workflow rules (`AGENTS.md`):**
    - If a non-obvious domain invariant, footgun, or reusable project convention emerged, update `# Project Context` in `AGENTS.md` (or propose an update to [`rules/AGENTS.md`](../../rules/AGENTS.md) when working on `agent-rig` itself).
+   - When a slice refines or hardens a contract, schema, or invariant already governed by an ADR, update the governing ADR under `docs/adr/` first and keep `AGENTS.md` to a concise guardrail linking inward to that ADR.
 
 ---
 
@@ -71,6 +72,9 @@ If adding a grouped set of documents in a subdirectory, add a `README.md` with `
 Run `rig reflow-docs` and `rig check-docs --fix` (then verify with `rig check-docs` and `rig reflow-docs --check`), and commit the documentation updates directly on `main` with a `docs:` or `docs(backlog):` Conventional Commit and `Unmandated-call:` trailer.
 <!-- RIG:ELSE -->
 Run `node scripts/reflow-docs.mjs` and `node scripts/check-doc-links.mjs --fix` (then verify with `node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check`), and commit the documentation updates directly on `main` with a `docs:` or `docs(backlog):` Conventional Commit and `Unmandated-call:` trailer.
+<!-- RIG:ENDIF -->
+<!-- RIG:IF harness=antigravity -->
+Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/index.lock` and `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
 <!-- RIG:ENDIF -->
 
 ---

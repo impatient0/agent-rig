@@ -132,6 +132,8 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
 - **CLI entry point** — `bin/rig.mjs` (`rig install`, `rig update`, `rig profile`, `rig model resolve`, `rig init`, `rig attach`, `rig hook pre-commit`, `rig allow`, `rig verify-stamp`, `rig check-docs`, `rig reflow-docs`, `rig status`, `rig eject`)
 - **Architecture and empirical rationale** — [`docs/field-notes.md`](docs/field-notes.md), [`docs/adr/0001-record-architecture-decisions.md`](docs/adr/0001-record-architecture-decisions.md), and [`docs/adr/0002-two-gear-execution-and-worker-subagent.md`](docs/adr/0002-two-gear-execution-and-worker-subagent.md)
 - **Active backlog** — [`docs/backlog.md`](docs/backlog.md)
+- **Self-update cadence (deliberately unattached)** — Keep `agent-rig` unregistered from `state.json` (`initializedRepos`) so self-updates stay explicit;
+  after merging changes into `main`, run `rig update --repo .` (syncs global harness assets and re-hydrates `AGENTS.md` from [`rules/AGENTS.md`](rules/AGENTS.md) if needed), then push `main`, running `rig update --all` afterward only when requested by the user.
 
 ---
 

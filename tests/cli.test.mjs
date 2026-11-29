@@ -2784,6 +2784,162 @@ test('rig init --roadmap scaffolds roadmap template, indexes it in AGENTS.md, pa
   }
 });
 
+test('checkRepoPendingUpdates and updateRepo merge .claude/settings.json templates non-destructively for worktree and minimal Claude repos', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-claude-upd-home-'));
+  const worktreeRepo = mkdtempSync(path.join(tmpdir(), 'rig-claude-upd-wt-'));
+  const minimalRepo = mkdtempSync(path.join(tmpdir(), 'rig-claude-upd-min-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+
+  try {
+    mkdirSync(path.join(fakeHome, '.claude'), { recursive: true });
+    installRig({ homeDir: fakeHome, harnesses: ['claude'] });
+
+    // 1. Worktree self-contained Claude repository
+    git(worktreeRepo, 'init', '-q', '-b', 'main');
+    git(worktreeRepo, 'config', 'user.email', 'test@example.com');
+    git(worktreeRepo, 'config', 'user.name', 'Test');
+    initRepo(worktreeRepo, { selfContained: true, worktrees: true, harness: 'claude', homeDir: fakeHome });
+
+    const wtSettingsPath = path.join(worktreeRepo, '.claude/settings.json');
+    const outdatedWtSettings = {
+      model: 'claude-sonnet-4-5',
+      permissions: { allow: ['Bash(npm test)'] },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-remote-mutation.mjs" --harness=claude' },
+              { type: 'command', command: 'custom-bash-check.sh' },
+            ],
+          },
+          {
+            matcher: 'Edit|Write',
+            hooks: [
+              { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-main-checkout-edits.mjs" --harness=claude' },
+            ],
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: 'Write',
+            hooks: [{ type: 'command', command: 'custom-post-write.sh' }],
+          },
+        ],
+      },
+    };
+    writeFileSync(wtSettingsPath, JSON.stringify(outdatedWtSettings, null, 2) + '\n', 'utf8');
+    git(worktreeRepo, 'add', '-A');
+    git(worktreeRepo, 'commit', '-qm', 'chore: init outdated worktree claude settings');
+
+    const wtPending = checkRepoPendingUpdates(worktreeRepo, { harness: 'claude', homeDir: fakeHome });
+    assert.equal(wtPending.hasPendingUpdates, true);
+    assert.ok(wtPending.pendingFiles.includes(wtSettingsPath));
+
+    const wtUpdate = updateRepo(worktreeRepo, { harness: 'claude', autoCommit: true, homeDir: fakeHome });
+    assert.equal(wtUpdate.committed, true, wtUpdate.commitError);
+    assert.ok(wtUpdate.copied.includes(wtSettingsPath));
+
+    const mergedWt = JSON.parse(readFileSync(wtSettingsPath, 'utf8'));
+    assert.equal(mergedWt.model, 'claude-sonnet-4-5');
+    assert.deepEqual(mergedWt.permissions, { allow: ['Bash(npm test)'] });
+    assert.deepEqual(mergedWt.hooks.PostToolUse, outdatedWtSettings.hooks.PostToolUse);
+
+    const wtPreTool = mergedWt.hooks.PreToolUse;
+    assert.deepEqual(wtPreTool.map((g) => g.matcher), ['Bash', 'Edit|Write', 'Read|Grep']);
+    assert.ok(wtPreTool[0].hooks.some((h) => h.command === 'custom-bash-check.sh'));
+    assert.ok(wtPreTool[0].hooks.some((h) => h.command.includes('guard-remote-mutation.mjs')));
+    assert.ok(wtPreTool[0].hooks.some((h) => h.command.includes('guard-symlinked-node-modules.mjs')));
+    assert.ok(wtPreTool[0].hooks.some((h) => h.command.includes('guard-secret-exposure.mjs')));
+    assert.ok(wtPreTool[1].hooks.some((h) => h.command.includes('guard-main-checkout-edits.mjs')));
+    assert.ok(wtPreTool[2].hooks.some((h) => h.command.includes('guard-secret-exposure.mjs')));
+
+    // Re-running checkRepoPendingUpdates / updateRepo / updateRig must be an idempotent no-op
+    const wtContentAfterUpdate = readFileSync(wtSettingsPath, 'utf8');
+    const wtAfterCheck = checkRepoPendingUpdates(worktreeRepo, { harness: 'claude', homeDir: fakeHome });
+    assert.equal(wtAfterCheck.hasPendingUpdates, false);
+    assert.deepEqual(wtAfterCheck.pendingFiles, []);
+
+    const wtNoop = updateRepo(worktreeRepo, { harness: 'claude', autoCommit: true, homeDir: fakeHome });
+    assert.equal(wtNoop.copied.includes(wtSettingsPath), false);
+    assert.equal(wtNoop.committed, false);
+    assert.equal(readFileSync(wtSettingsPath, 'utf8'), wtContentAfterUpdate);
+
+    const wtRigNoop = updateRig({ homeDir: fakeHome, repoDir: worktreeRepo, harness: 'claude' });
+    assert.equal(wtRigNoop.updatedRepos.length, 0);
+    assert.equal(wtRigNoop.upToDateRepos.length, 1);
+
+    // 2. Minimal (--no-worktrees) self-contained Claude repository
+    git(minimalRepo, 'init', '-q', '-b', 'main');
+    git(minimalRepo, 'config', 'user.email', 'test@example.com');
+    git(minimalRepo, 'config', 'user.name', 'Test');
+    initRepo(minimalRepo, { selfContained: true, worktrees: false, harness: 'claude', homeDir: fakeHome });
+
+    const minSettingsPath = path.join(minimalRepo, '.claude/settings.json');
+    const outdatedMinSettings = {
+      env: { CUSTOM_FLAG: '1' },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-remote-mutation.mjs" --harness=claude' },
+              { type: 'command', command: 'custom-min-hook.sh' },
+            ],
+          },
+        ],
+      },
+    };
+    writeFileSync(minSettingsPath, JSON.stringify(outdatedMinSettings, null, 2) + '\n', 'utf8');
+    git(minimalRepo, 'add', '-A');
+    git(minimalRepo, 'commit', '-qm', 'chore: init outdated minimal claude settings');
+
+    const minPending = checkRepoPendingUpdates(minimalRepo, { harness: 'claude', homeDir: fakeHome });
+    assert.equal(minPending.hasPendingUpdates, true);
+    assert.ok(minPending.pendingFiles.includes(minSettingsPath));
+    assert.ok(!minPending.pendingFiles.some((f) => f.endsWith('pre-commit') || f.endsWith('guard-main-checkout-edits.mjs')));
+
+    const minUpdate = updateRepo(minimalRepo, { harness: 'claude', autoCommit: true, homeDir: fakeHome });
+    assert.equal(minUpdate.committed, true, minUpdate.commitError);
+    assert.ok(minUpdate.copied.includes(minSettingsPath));
+    assert.equal(existsSync(path.join(minimalRepo, '.rig/hooks/pre-commit')), false);
+    assert.equal(existsSync(path.join(minimalRepo, '.claude/hooks/guard-main-checkout-edits.mjs')), false);
+
+    const mergedMin = JSON.parse(readFileSync(minSettingsPath, 'utf8'));
+    assert.deepEqual(mergedMin.env, { CUSTOM_FLAG: '1' });
+    const minPreTool = mergedMin.hooks.PreToolUse;
+    assert.deepEqual(minPreTool.map((g) => g.matcher), ['Bash', 'Read|Grep']);
+    assert.ok(minPreTool[0].hooks.some((h) => h.command === 'custom-min-hook.sh'));
+    assert.ok(minPreTool[0].hooks.some((h) => h.command.includes('guard-remote-mutation.mjs')));
+    assert.ok(minPreTool[0].hooks.some((h) => h.command.includes('guard-secret-exposure.mjs')));
+    assert.ok(!minPreTool[0].hooks.some((h) => h.command.includes('guard-symlinked-node-modules.mjs')));
+    assert.ok(minPreTool[1].hooks.some((h) => h.command.includes('guard-secret-exposure.mjs')));
+
+    // Subsequent check and update on minimal repo are idempotent no-ops even with custom 4-space formatting
+    const customFormattedMin = JSON.stringify(mergedMin, null, 4) + '\n';
+    writeFileSync(minSettingsPath, customFormattedMin, 'utf8');
+    git(minimalRepo, 'add', '.claude/settings.json');
+    git(minimalRepo, 'commit', '-qm', 'chore: custom format settings');
+
+    const minAfterCheck = checkRepoPendingUpdates(minimalRepo, { harness: 'claude', homeDir: fakeHome });
+    assert.equal(minAfterCheck.hasPendingUpdates, false);
+    assert.deepEqual(minAfterCheck.pendingFiles, []);
+
+    const minNoop = updateRepo(minimalRepo, { harness: 'claude', autoCommit: true, homeDir: fakeHome });
+    assert.equal(minNoop.copied.includes(minSettingsPath), false);
+    assert.equal(minNoop.committed, false);
+    assert.equal(readFileSync(minSettingsPath, 'utf8'), customFormattedMin);
+
+    const minRigNoop = updateRig({ homeDir: fakeHome, repoDir: minimalRepo, harness: 'claude' });
+    assert.equal(minRigNoop.updatedRepos.length, 0);
+    assert.equal(minRigNoop.upToDateRepos.length, 1);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(worktreeRepo, { recursive: true, force: true });
+    rmSync(minimalRepo, { recursive: true, force: true });
+  }
+});
+
 
 
 

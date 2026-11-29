@@ -40,6 +40,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {
   MANAGED_AGENTS_START,
   MANAGED_AGENTS_END,
@@ -1772,6 +1773,59 @@ function checkDirPending(srcDir, destDir, resolvedProfile, options, pendingFiles
   }
 }
 
+const WORKTREE_ONLY_RIG_FILES = new Set([
+  '.rig/hooks/guard-main-checkout-edits.mjs',
+  '.rig/hooks/guard-symlinked-node-modules.mjs',
+  '.rig/hooks/pre-merge-commit',
+]);
+
+function getClaudeHookEntries(isWorktree) {
+  const libEntries = [
+    'hooks/lib/hook-io.mjs',
+    'hooks/lib/remote-allowlist.mjs',
+    'hooks/lib/shell-parser.mjs',
+    'hooks/lib/deny-policy.mjs',
+  ];
+  const guardEntries = isWorktree
+    ? [
+        'hooks/guard-remote-mutation.mjs',
+        'hooks/guard-main-checkout-edits.mjs',
+        'hooks/guard-symlinked-node-modules.mjs',
+        'hooks/guard-secret-exposure.mjs',
+      ]
+    : ['hooks/guard-remote-mutation.mjs', 'hooks/guard-secret-exposure.mjs'];
+  return { libEntries, guardEntries };
+}
+
+function getClaudeSettingsUpdatePlan(dotDir, { rigRoot, isWorktree }) {
+  const settingsPath = path.join(dotDir, 'settings.json');
+  const templateRel = isWorktree ? 'templates/claude/settings.worktree.json' : 'templates/claude/settings.minimal.json';
+  const templatePath = path.join(rigRoot, templateRel);
+  if (!existsSync(templatePath)) {
+    return { settingsPath, needsUpdate: false, nextSettings: null };
+  }
+  let templateSettings;
+  try {
+    templateSettings = JSON.parse(readFileSync(templatePath, 'utf8'));
+  } catch {
+    return { settingsPath, needsUpdate: false, nextSettings: null };
+  }
+  if (!existsSync(settingsPath)) {
+    return { settingsPath, needsUpdate: true, nextSettings: templateSettings };
+  }
+  let existing;
+  try {
+    existing = JSON.parse(readFileSync(settingsPath, 'utf8'));
+  } catch {
+    return { settingsPath, needsUpdate: false, nextSettings: null };
+  }
+  const merged = mergeClaudeSettings(existing, templateSettings);
+  if (isDeepStrictEqual(existing, merged)) {
+    return { settingsPath, needsUpdate: false, nextSettings: null };
+  }
+  return { settingsPath, needsUpdate: true, nextSettings: merged };
+}
+
 export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = RIG_ROOT, homeDir = null } = {}) {
   const dir = path.resolve(targetDir);
   if (!existsSync(dir)) {
@@ -1795,15 +1849,14 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
 
   const hadLegacyHooksDir = existsSync(path.join(dir, 'scripts/git-hooks'));
   const hadLegacyHooks = existsSync(legacyPreCommit) || existsSync(legacyPreMerge);
-  const shouldWriteRigHook =
-    existsSync(path.join(dir, '.rig/hooks')) ||
+  const isWorktreeRepo =
+    isWorktreeRiggedRepo(dir) ||
+    existsSync(path.join(dir, '.rig/hooks/pre-merge-commit')) ||
     hadLegacyHooksDir ||
-    hadLegacyHooks ||
-    currentHooksPath === '.rig/hooks' ||
-    currentHooksPath === 'scripts/git-hooks' ||
-    existsSync(path.join(dir, '.rig'));
+    hadLegacyHooks;
+  const shouldWriteRigHook = isWorktreeRepo;
 
-  if (shouldWriteRigHook || existsSync(path.join(dir, '.rig/hooks/pre-commit'))) {
+  if (shouldWriteRigHook) {
     const targetPreCommit = path.join(dir, '.rig/hooks/pre-commit');
     const srcPreCommit = path.join(rigRoot, '.rig/hooks/pre-commit');
     if (checkFilePending(srcPreCommit, targetPreCommit) || currentHooksPath === 'scripts/git-hooks') {
@@ -1873,6 +1926,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
   if (isSelfContained) {
     if (existsSync(path.join(dir, '.rig/bin/rig.mjs')) || existsSync(path.join(dir, '.rig'))) {
       for (const f of VENDORED_RIG_FILES) {
+        if (!isWorktreeRepo && WORKTREE_ONLY_RIG_FILES.has(f.dest)) continue;
         const destPath = path.join(dir, f.dest);
         const srcPath = path.join(rigRoot, f.src);
         if (checkFilePending(srcPath, destPath)) {
@@ -1953,20 +2007,16 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
           }
         }
         if (tHarness === 'claude') {
-          const claudeHookFiles = [
-            { src: 'hooks/lib/hook-io.mjs', dest: path.join(dotDir, 'hooks/lib/hook-io.mjs') },
-            { src: 'hooks/lib/remote-allowlist.mjs', dest: path.join(dotDir, 'hooks/lib/remote-allowlist.mjs') },
-            { src: 'hooks/lib/shell-parser.mjs', dest: path.join(dotDir, 'hooks/lib/shell-parser.mjs') },
-            { src: 'hooks/lib/deny-policy.mjs', dest: path.join(dotDir, 'hooks/lib/deny-policy.mjs') },
-            { src: 'hooks/guard-remote-mutation.mjs', dest: path.join(dotDir, 'hooks/guard-remote-mutation.mjs') },
-            { src: 'hooks/guard-main-checkout-edits.mjs', dest: path.join(dotDir, 'hooks/guard-main-checkout-edits.mjs') },
-            { src: 'hooks/guard-symlinked-node-modules.mjs', dest: path.join(dotDir, 'hooks/guard-symlinked-node-modules.mjs') },
-            { src: 'hooks/guard-secret-exposure.mjs', dest: path.join(dotDir, 'hooks/guard-secret-exposure.mjs') },
-          ];
-          for (const cf of claudeHookFiles) {
-            if (checkFilePending(path.join(rigRoot, cf.src), cf.dest)) {
-              pendingFiles.push(cf.dest);
+          const { libEntries, guardEntries } = getClaudeHookEntries(isWorktreeRepo);
+          for (const relPath of [...libEntries, ...guardEntries]) {
+            const destPath = path.join(dotDir, relPath);
+            if (checkFilePending(path.join(rigRoot, relPath), destPath)) {
+              pendingFiles.push(destPath);
             }
+          }
+          const settingsPlan = getClaudeSettingsUpdatePlan(dotDir, { rigRoot, isWorktree: isWorktreeRepo });
+          if (settingsPlan.needsUpdate) {
+            pendingFiles.push(settingsPlan.settingsPath);
           }
         }
       }
@@ -2147,12 +2197,12 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
     if (cfg.status === 0) currentHooksPath = cfg.stdout.trim();
   }
 
-  const shouldWriteRigHook =
-    existsSync(path.join(dir, '.rig/hooks')) ||
+  const isWorktreeRepo =
+    isWorktreeRiggedRepo(dir) ||
+    existsSync(path.join(dir, '.rig/hooks/pre-merge-commit')) ||
     hadLegacyHooksDir ||
-    hadLegacyHooks ||
-    currentHooksPath === '.rig/hooks' ||
-    currentHooksPath === 'scripts/git-hooks';
+    hadLegacyHooks;
+  const shouldWriteRigHook = isWorktreeRepo;
 
   if (shouldWriteRigHook) {
     copyFileSafe(path.join(rigRoot, '.rig/hooks/pre-commit'), path.join(dir, '.rig/hooks/pre-commit'), {
@@ -2306,12 +2356,15 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
         copied,
         skipped,
       });
-      for (const hf of [
-        'guard-remote-mutation.mjs',
-        'guard-main-checkout-edits.mjs',
-        'guard-symlinked-node-modules.mjs',
-        'guard-secret-exposure.mjs',
-      ]) {
+      const rigHookFiles = isWorktreeRepo
+        ? [
+            'guard-remote-mutation.mjs',
+            'guard-main-checkout-edits.mjs',
+            'guard-symlinked-node-modules.mjs',
+            'guard-secret-exposure.mjs',
+          ]
+        : ['guard-remote-mutation.mjs', 'guard-secret-exposure.mjs'];
+      for (const hf of rigHookFiles) {
         copyFileSafe(path.join(rigRoot, 'hooks', hf), path.join(dir, '.rig/hooks', hf), {
           force: true,
           copied,
@@ -2395,38 +2448,27 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
           }
         }
         if (tHarness === 'claude') {
-          copyFileSafe(path.join(rigRoot, 'hooks/lib/hook-io.mjs'), path.join(dotDir, 'hooks/lib/hook-io.mjs'), {
-            force: true,
-            copied,
-            skipped,
-          });
-          copyFileSafe(path.join(rigRoot, 'hooks/lib/remote-allowlist.mjs'), path.join(dotDir, 'hooks/lib/remote-allowlist.mjs'), {
-            force: true,
-            copied,
-            skipped,
-          });
-          copyFileSafe(path.join(rigRoot, 'hooks/lib/shell-parser.mjs'), path.join(dotDir, 'hooks/lib/shell-parser.mjs'), {
-            force: true,
-            copied,
-            skipped,
-          });
-          copyFileSafe(path.join(rigRoot, 'hooks/lib/deny-policy.mjs'), path.join(dotDir, 'hooks/lib/deny-policy.mjs'), {
-            force: true,
-            copied,
-            skipped,
-          });
-          for (const hf of [
-            'guard-remote-mutation.mjs',
-            'guard-main-checkout-edits.mjs',
-            'guard-symlinked-node-modules.mjs',
-            'guard-secret-exposure.mjs',
-          ]) {
-            copyFileSafe(path.join(rigRoot, 'hooks', hf), path.join(dotDir, 'hooks', hf), {
+          const { libEntries, guardEntries } = getClaudeHookEntries(isWorktreeRepo);
+          for (const relPath of libEntries) {
+            copyFileSafe(path.join(rigRoot, relPath), path.join(dotDir, relPath), {
+              force: true,
+              copied,
+              skipped,
+            });
+          }
+          for (const relPath of guardEntries) {
+            copyFileSafe(path.join(rigRoot, relPath), path.join(dotDir, relPath), {
               force: true,
               copied,
               skipped,
               executable: true,
             });
+          }
+          const settingsPlan = getClaudeSettingsUpdatePlan(dotDir, { rigRoot, isWorktree: isWorktreeRepo });
+          if (settingsPlan.needsUpdate) {
+            mkdirSync(path.dirname(settingsPlan.settingsPath), { recursive: true });
+            writeFileSync(settingsPlan.settingsPath, JSON.stringify(settingsPlan.nextSettings, null, 2) + '\n', 'utf8');
+            copied.push(settingsPlan.settingsPath);
           }
         }
       }

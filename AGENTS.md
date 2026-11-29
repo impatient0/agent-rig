@@ -145,6 +145,7 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
 - **Isolated Worker Subagent** — [`agents/worker.md`](agents/worker.md)
 - **Cold Verifier Subagent** — [`agents/verifier.md`](agents/verifier.md)
 - **Skills (`skills/`):**
+  - [`skills/ground/SKILL.md`](skills/ground/SKILL.md) — Interactive 2–4 slice milestone and backlog grounding (`Open Decisions = 0`, anti-anchoring trade-off framing, structural Gear 1 vs. Gear 2 routing, and clean handoff to `dispatch`)
   - [`skills/dispatch/SKILL.md`](skills/dispatch/SKILL.md) — Triage → Isolated Worker → Cold Verifier execution pipeline
   - [`skills/wrap-up/SKILL.md`](skills/wrap-up/SKILL.md) — End-of-session checkpoint, direct backlog tiering, passive drift reconciliation, and `doc-audit` freshness check
   - [`skills/doc-audit/SKILL.md`](skills/doc-audit/SKILL.md) — Token-budget, duplication, and code-grounding audit for Markdown docs and [`docs/backlog.md`](docs/backlog.md)

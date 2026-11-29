@@ -2732,6 +2732,58 @@ test('initRepo and updateRepo seed .rig/deny when missing and never clobber exis
   }
 });
 
+test('rig init --roadmap scaffolds roadmap template, indexes it in AGENTS.md, passes doc linters, and handles stealth/eject cleanly', () => {
+  const defaultRepo = mkdtempSync(path.join(tmpdir(), 'rig-roadmap-default-'));
+  const roadmapRepo = mkdtempSync(path.join(tmpdir(), 'rig-roadmap-optin-'));
+  const stealthRepo = mkdtempSync(path.join(tmpdir(), 'rig-roadmap-stealth-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-roadmap-home-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const runRig = (...args) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
+    });
+
+  try {
+    // 1. Default init omits the optional roadmap file
+    git(defaultRepo, 'init', '-q', '-b', 'main');
+    initRepo(defaultRepo, { worktrees: true, homeDir: fakeHome });
+    assert.equal(existsSync(path.join(defaultRepo, 'docs', 'roadmap.md')), false);
+
+    // 2. CLI `rig init --roadmap` scaffolds roadmap.md, indexes it in AGENTS.md, and passes doc linters
+    git(roadmapRepo, 'init', '-q', '-b', 'main');
+    git(roadmapRepo, 'config', 'user.email', 'test@example.com');
+    git(roadmapRepo, 'config', 'user.name', 'Test');
+    const cliRes = runRig('init', roadmapRepo, '--roadmap', '--home', fakeHome);
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+
+    const roadmapPath = path.join(roadmapRepo, 'docs', 'roadmap.md');
+    assert.ok(existsSync(roadmapPath), 'roadmap.md should be scaffolded when --roadmap is passed');
+    const agentsText = readFileSync(path.join(roadmapRepo, 'AGENTS.md'), 'utf8');
+    assert.match(agentsText, /\[`docs\/roadmap\.md`\]\(docs\/roadmap\.md\)/);
+
+    const checkLinks = runRig('check-docs', roadmapRepo);
+    assert.equal(checkLinks.status, 0, checkLinks.stdout + checkLinks.stderr);
+    const checkReflow = runRig('reflow-docs', roadmapRepo, '--check');
+    assert.equal(checkReflow.status, 0, checkReflow.stdout + checkReflow.stderr);
+
+    // 3. `--stealth --roadmap` adds roadmap entry to .git/info/exclude and `ejectRepo` removes it
+    git(stealthRepo, 'init', '-q', '-b', 'main');
+    initRepo(stealthRepo, { stealth: true, roadmap: true, homeDir: fakeHome });
+    assert.ok(existsSync(path.join(stealthRepo, 'docs', 'roadmap.md')));
+    const excludePath = path.join(stealthRepo, '.git/info/exclude');
+    assert.match(readFileSync(excludePath, 'utf8'), /^docs\/roadmap\.md$/m);
+
+    ejectRepo(stealthRepo, { homeDir: fakeHome });
+    assert.doesNotMatch(readFileSync(excludePath, 'utf8'), /^docs\/roadmap\.md$/m);
+  } finally {
+    rmSync(defaultRepo, { recursive: true, force: true });
+    rmSync(roadmapRepo, { recursive: true, force: true });
+    rmSync(stealthRepo, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
 
 
 

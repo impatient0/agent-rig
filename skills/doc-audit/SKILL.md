@@ -50,8 +50,9 @@ Inspect each file under `docs/` (especially ADRs under `docs/adr/`) and `# Proje
      if `AGENTS.md` accumulates architectural specifications missing from `docs/adr/`, promote the full specification into the governing ADR and leave a concise guardrail plus link in `AGENTS.md`.
    - **`README.md` (human overview):**
      summarizes capabilities and layout and links *inward* to `docs/adr/` and `AGENTS.md`.
-   - **[`docs/backlog.md`](../../docs/backlog.md) (work queue):**
-     holds unlanded work only and links *inward* to `docs/adr/`.
+   - **[`docs/backlog.md`](../../docs/backlog.md) (slice-level work queue):**
+     holds concrete unlanded slice items only and links *inward* to `docs/adr/`;
+     if an optional `roadmap.md` exists under `docs/`, keep it strictly directional (multi-milestone goals and rough sequencing, never normative), flag ungrounded multi-milestone epics creeping into [`docs/backlog.md`](../../docs/backlog.md), and flag completed milestones still listed as active in `roadmap.md`.
 2. Verify every behavioral claim in `README.md`, `AGENTS.md`, and `docs/` against the current implementation files on disk (flagging any contradiction between `docs/` and live code as explicit drift to resolve rather than silently rewriting normative ADRs to match accidental bugs).
 3. Audit [`docs/backlog.md`](../../docs/backlog.md) against `docs/adr/` and live code:
    - Remove or move to `Not sanctioned` any item whose proposal was rejected in an ADR under `docs/adr/` (citing the ADR).

@@ -50,6 +50,10 @@ Inspect each file under `docs/` (especially ADRs under `docs/adr/`) and `# Proje
      if `AGENTS.md` accumulates architectural specifications missing from `docs/adr/`, promote the full specification into the governing ADR and leave a concise guardrail plus link in `AGENTS.md`.
    - **`README.md` (human overview):**
      summarizes capabilities and layout and links *inward* to `docs/adr/` and `AGENTS.md`.
+<!-- RIG:IF distribution=rig -->
+   - **No hardcoded `agent-rig`-managed settings in user-managed docs:**
+     flag and remove any `agent-rig`-managed workflow constants or machine-local settings (such as active profiles, subagent model tiers, or rig hook and CLI defaults) duplicated into `# Project Context` in `AGENTS.md`, `README.md`, or `docs/`, since those are maintained by `agent-rig` rather than per-project prose.
+<!-- RIG:ENDIF -->
    - **[`docs/backlog.md`](../../docs/backlog.md) (slice-level work queue):**
      holds concrete unlanded slice items only and links *inward* to `docs/adr/`;
      if an optional `roadmap.md` exists under `docs/`, keep it strictly directional (multi-milestone goals and rough sequencing, never normative), flag ungrounded multi-milestone epics creeping into [`docs/backlog.md`](../../docs/backlog.md), and flag completed milestones still listed as active in `roadmap.md`.

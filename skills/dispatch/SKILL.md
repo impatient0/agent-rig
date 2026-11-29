@@ -25,6 +25,7 @@ Before spawning any subagents, verify that the root checkout is on `main` (or `m
 Because harness worktree sharing (such as `Workspace: "share"`) copies uncommitted working-tree edits from the root checkout into every spawned Worker worktree, halt and prompt the user if uncommitted changes exist (or commit pending [`docs/backlog.md`](../../docs/backlog.md) edits on `main` first if authorized).
 
 Read the candidate items (from [`docs/backlog.md`](../../docs/backlog.md) or the user's prompt) and inspect the live codebase files they touch.
+If the request targets an ungrounded milestone (from an optional `roadmap.md` under `docs/`) or a group of multiple `Needs a decision` items requiring interactive architectural brainstorming, run [`skills/ground/SKILL.md`](../ground/SKILL.md) first rather than turning `/dispatch` into a multi-turn design session.
 Explore the codebase **only** until high-level ambiguity is cleared and zero open product, UX, or architectural decisions remain.
 Partition every candidate item into one of two buckets:
 

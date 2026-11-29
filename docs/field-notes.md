@@ -202,3 +202,23 @@ Real-session evaluation revealed three decisive failures:
 
 **Fix in [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md):**
 `hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~255 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.
+
+---
+
+## 12. Why Interactive Milestone Grounding (`ground`) and Roadmap/Backlog Separation Exist
+
+Auditing three consecutive greenfield milestone sessions (M2, M3, and M4 in a real Java/Python project using `agent-rig`) revealed why [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md) alone left a structural pre-execution gap:
+
+1. **Greenfield milestones dilute [`docs/backlog.md`](backlog.md):**
+   In mature repositories, [`docs/backlog.md`](backlog.md) holds concrete, slice-level work items ready for `/dispatch`, whereas greenfield projects accumulate multi-milestone epics (`M1 -> M5`) whose actual scope cannot be locked until earlier milestones exist in code.
+   Separating an optional directional `roadmap.md` under `docs/` (scaffolded via `rig init --roadmap` from `templates/docs/roadmap.md`, never dispatched directly) from slice-level [`docs/backlog.md`](backlog.md) restores both files to a single lifecycle.
+2. **Pre-dispatch grounding drove 0/9 Worker Stop Triggers—but ad-hoc prompts burned 100k–140k Turn-1 tokens:**
+   Across all three audited milestones, 3–6 interactive grounding turns split oversized milestones into 2–4 bounded slices, routed exploratory/live-ops slices to Gear 1, and yielded **9/9 Gear 2 Workers with zero architectural Stop Triggers and 15/15 first-pass Cold Verifier passes**.
+   Meanwhile, reading code selectively during grounding surfaced critical live constraints (existing caches, transport debouncing, bundled dependencies) that prose-only planning would miss, while workers still absorbed the ~200k+ edit/test/debug churn (22k–34k main-context tokens per Gear 2 slice vs. ~245k for one Gear 1 slice).
+   However, generic opening prompts (*"familiarize yourself with the project"*) triggered unfocused shotgun reads of 46–52 files (+100k–140k tokens) in Turn 1 before scope was even narrowed, and models repeatedly omitted downsides of their own proposed defaults or clung to stale assumptions until challenged.
+3. **Same-session vs. split-session handoff depends on context depth and wave horizon:**
+   Measured context at Wave 1 dispatch ranged from 176k (M3, finishing 3 waves cleanly at 313k) to 255k (M4, finishing at 320k) and 394k (M2 after an inline Gear 1 slice, finishing at 485k).
+   Sessions that committed settled contracts into `docs/adr/` and concrete slices into [`docs/backlog.md`](backlog.md) on `main` before dispatching avoided doc drift and enabled clean cold-session handoffs without translation loss.
+
+**Fix in [`skills/ground/SKILL.md`](../skills/ground/SKILL.md) and `rig init --roadmap`:**
+`ground` formalizes interactive 2–4 slice milestone and backlog refinement as an `architect`-tier skill separate from `/dispatch`, requiring deliberate (not shotgun) code grounding, upstream/config-layer boundary checks, anti-anchoring option framing (`Option A` / `Option B` / `Strongest Downside of Option A` / `Reversibility` plus live fact verification), structural Gear 1 vs. Gear 2 routing, direct `main` persistence of ADRs and grounded slices, and an explicit same-session vs. fresh-session handoff choice.

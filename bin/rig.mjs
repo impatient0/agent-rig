@@ -6,7 +6,7 @@
 //   rig profile use <profile-name>
 //   rig profile set <role> <model> [--effort <low|medium|high|max>] [--subagent-model <selector>] [--profile <name>] [--harness <id>]
 //   rig model resolve <role> [--harness <id>] [--profile <name>] [--json]
-//   rig init [<target-dir>] [--self-contained] [--no-worktrees] [--ui] [--force] [--harness <id>]
+//   rig init [<target-dir>] [--self-contained] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>]
 //   rig attach [<target-dir>] [--home <dir>] [--force]
 //   rig eject [<target-dir>] [--home <dir>]
 //   rig hook pre-commit [<target-dir>]
@@ -3167,7 +3167,7 @@ export function attachRepo(targetDir = process.cwd(), { homeDir = homedir(), for
 
 export function initRepo(
   targetDir,
-  { selfContained = false, worktrees = true, ui = false, force = false, homeDir = null, harness = null, stealth = false, rigRoot = RIG_ROOT } = {},
+  { selfContained = false, worktrees = true, ui = false, roadmap = false, force = false, homeDir = null, harness = null, stealth = false, rigRoot = RIG_ROOT } = {},
 ) {
   const requestedDir = path.resolve(targetDir);
   mkdirSync(requestedDir, { recursive: true });
@@ -3242,6 +3242,14 @@ export function initRepo(
     );
   }
 
+  if (roadmap) {
+    copyFileSafe(
+      path.join(RIG_ROOT, 'templates/docs/roadmap.md'),
+      path.join(dir, 'docs/roadmap.md'),
+      { force, copied, skipped },
+    );
+  }
+
   let hooksConfigured = false;
   let existingHookManager = null;
   let hookWarning = null;
@@ -3306,6 +3314,7 @@ export function initRepo(
           '.worktrees/',
           'AGENTS.md',
           'docs/backlog.md',
+          ...(roadmap ? ['docs/roadmap.md'] : []),
           'docs/adr/0001-record-architecture-decisions.md',
           '',
         ].join('\n');
@@ -3690,7 +3699,7 @@ export function ejectRepo(targetDir = process.cwd(), { homeDir = homedir() } = {
                 continue;
               }
               if (inStealthBlock) {
-                if (['.rig/', '.worktrees/', 'AGENTS.md', 'docs/backlog.md', 'docs/adr/0001-record-architecture-decisions.md', ''].includes(line.trim())) {
+                if (['.rig/', '.worktrees/', 'AGENTS.md', 'docs/backlog.md', 'docs/roadmap.md', 'docs/adr/0001-record-architecture-decisions.md', ''].includes(line.trim())) {
                   continue;
                 } else {
                   inStealthBlock = false;
@@ -4416,11 +4425,12 @@ async function main() {
     const stealth = args.includes('--stealth');
     const worktrees = !args.includes('--no-worktrees');
     const ui = args.includes('--ui');
+    const roadmap = args.includes('--roadmap');
     const hIdx = args.findIndex((a) => a === '--harness' || a.startsWith('--harness='));
     const harness = hIdx !== -1 ? (args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1]) : null;
     const homeIdx = args.indexOf('--home');
     const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
-    const res = initRepo(pos, { selfContained, worktrees, ui, force, homeDir, harness, stealth });
+    const res = initRepo(pos, { selfContained, worktrees, ui, roadmap, force, homeDir, harness, stealth });
     if (res.delegatedToAttach) {
       console.log(
         `rig init (${res.dir}): already rigged; attached repo (hooksConfigured=${res.hooksConfigured}, mainCheckout=${res.mainCheckoutHead.status})`,
@@ -4735,7 +4745,7 @@ async function main() {
   rig profile use <profile-name>
   rig profile set <role> <model> [--effort <low|medium|high|max>] [--subagent-model <selector>] [--profile <name>] [--harness <id>]
   rig model resolve <role> [--harness <id>] [--profile <name>] [--json]
-  rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--force] [--harness <id>]
+  rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>]
   rig attach [<target-dir>] [--home <dir>] [--force]
   rig eject [<target-dir>] [--home <dir>]
   rig hook pre-commit [<target-dir>]

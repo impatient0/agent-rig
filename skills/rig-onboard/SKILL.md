@@ -82,7 +82,7 @@ Follow the "Demarcated Per-Project `AGENTS.md`" section of the `agent-rig` READM
 1. **Decision diaries become ADRs:**
    split a chronological log into a few numbered ADRs under `docs/adr/` grouped by concern (each under the 24,000-byte cap), keeping only what is still true.
    Superseded entries are resolved into the decision that replaced them, not copied side by side.
-2. **One-off briefs and notes** either become an ADR (durable decisions), move into the backlog (open work), or are deleted (finished history that the code and ADRs already record).
+2. **One-off briefs and notes** either become an ADR (durable decisions), move into the backlog (concrete slice-level open work), move into an optional `roadmap.md` under `docs/` (directional multi-milestone epics), or are deleted (finished history that the code and ADRs already record).
 3. **Re-point every citation** in docs, code comments, and test titles to the ADR that now holds the fact, then delete the old files.
 4. **Ground claims against code:**
    fix statements that the code has since contradicted, strike through removed paths (`~~\`path\`~~`), and wrap bare backticked doc paths in Markdown links.
@@ -96,7 +96,7 @@ Follow the "Demarcated Per-Project `AGENTS.md`" section of the `agent-rig` READM
 
 ## Step 5 — Re-Tier the Backlog Last
 
-Only after the ADRs exist: remove items from [`docs/backlog.md`](../../docs/backlog.md) that are already built in live code or rejected in an ADR under `docs/adr/`, classify every remaining item directly into the six actionability tiers in [`docs/backlog.md`](../../docs/backlog.md) (`Do next`, `Ready, unblocked`, `Gated on an in-flight milestone`, `Needs a decision`, `Waiting on an external trigger`, `Not sanctioned`), and stamp `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->` at the top of [`docs/backlog.md`](../../docs/backlog.md).
+Only after the ADRs exist: remove items from [`docs/backlog.md`](../../docs/backlog.md) that are already built in live code or rejected in an ADR under `docs/adr/`, move any ungrounded multi-milestone roadmap epics into an optional `roadmap.md` under `docs/` so the backlog stays strictly slice-level, classify every remaining concrete item directly into the six actionability tiers in [`docs/backlog.md`](../../docs/backlog.md) (`Do next`, `Ready, unblocked`, `Gated on an in-flight milestone`, `Needs a decision`, `Waiting on an external trigger`, `Not sanctioned`), and stamp `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->` at the top of [`docs/backlog.md`](../../docs/backlog.md).
 Running this earlier would tier items against decisions that are about to move.
 
 ---

@@ -21,7 +21,7 @@ Where a default convention is too heavy for a small project, the CLI provides op
 `agent-rig` separates **how you work across every project** from **what a specific project is about**:
 
 1. **Global Layer (`rig install`):**
-   Installs all 7 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
+   Installs all 8 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
    Prompts, skills, and agent definitions are statically hydrated with your active model profile from `~/.config/agent-rig/config.json` (layered over the unified preset and model catalog [`templates/profiles.json`](templates/profiles.json) and validated by [`templates/profiles.schema.json`](templates/profiles.schema.json)).
    Running `rig update` or `rig profile use` re-hydrates your harnesses immediately with any changes.
 2. **Per-Project Layer (`rig init`) — Three Team & Solo Adoption Modes:**
@@ -90,7 +90,7 @@ rig update --all
 ### 2. Configure Execution Tiers & Model Profiles (`rig profile`)
 
 `agent-rig` organizes work across four canonical execution tiers:
-- **`architect`** — Main session / Tech Lead (triage, backlog/doc auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
+- **`architect`** — Main session / Tech Lead (interactive milestone/backlog grounding, triage, backlog/doc auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
 - **`worker`** — Isolated implementation subagents in [`agents/worker.md`](agents/worker.md) under [`skills/dispatch/SKILL.md`](skills/dispatch/SKILL.md).
 - **`verifier`** — Cold audit subagent in [`agents/verifier.md`](agents/verifier.md).
 - **`utility`** — Fast mechanical procedures ([`skills/merge-to-main/SKILL.md`](skills/merge-to-main/SKILL.md), [`skills/rig-update/SKILL.md`](skills/rig-update/SKILL.md), [`skills/secure-credential-handoff/SKILL.md`](skills/secure-credential-handoff/SKILL.md)) and targeted read-only research subagents.
@@ -173,6 +173,7 @@ Flags for `rig init`:
 - `--harness <id>` — Specify target harness(es) (`antigravity`, `claude`, `codex`, `cursor`) for `--self-contained` initialization.
 - `--no-worktrees` — Skip git worktree hooks for single-checkout repos.
 - `--ui` — Also copy `templates/docs/design/mockup-scaffold.html`.
+- `--roadmap` — Also copy `templates/docs/roadmap.md` as a directional multi-milestone roadmap (excluded via `.git/info/exclude` when combined with `--stealth`).
 - `--force` — Overwrite existing files and hook configurations.
 
 ### 4. Attach an Existing or Cloned Repository (`rig attach`)
@@ -369,6 +370,7 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 - [`rules/contract-change-gate.md`](rules/contract-change-gate.md) — Human-in-the-loop domain & schema contract gate (Gate A in `dispatch` triage: public interfaces, persistence schemas, wire protocols, and state transitions require explicit prior human approval).
 
 ### Skills (`skills/`) & Subagents (`agents/`)
+- [`ground`](skills/ground/SKILL.md) — Interactive 2–4 slice milestone and backlog grounding (`Open Decisions = 0`, anti-anchoring trade-off framing, structural Gear 1 vs. Gear 2 routing, and same-session vs. fresh-session handoff to [`dispatch`](skills/dispatch/SKILL.md)).
 - [`dispatch`](skills/dispatch/SKILL.md) — Triage → Isolated Worker → Cold Verifier pipeline.
 - [`agents/worker.md`](agents/worker.md) — Isolated Worker subagent prompt, line-level epistemic hygiene, and five hard stop triggers.
 - [`agents/verifier.md`](agents/verifier.md) — Cold Verifier subagent prompt and `VERDICT: PASS | FAIL` checklist (runs tests live, strictly read-only for code).

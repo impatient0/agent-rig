@@ -44,7 +44,8 @@ Scan the session from the first turn to the last for three categories of durable
    - **Prune & re-tier existing items for passive drift:**
      Remove any backlog items completed during the session or wave;
      check `Gated on an in-flight milestone` and promote any item whose unblocking condition was satisfied by the merged changes;
-     check `Needs a decision` and re-tier any item whose open question was resolved by a newly recorded ADR or user decision.
+     check `Needs a decision` and re-tier any item whose open question was resolved by a newly recorded ADR or user decision;
+     if the repository maintains an optional `roadmap.md` under `docs/` and a milestone finished during this session, move it to `Completed Milestones` while keeping [`docs/backlog.md`](../../docs/backlog.md) strictly slice-level.
    - **Insert new deferred follow-ups & Worker escalations directly into actionability tiers:**
      For any out-of-scope improvements, deferred slices, or `Discovered Follow-Ups (Out of Scope)` reported by Workers, verify against `docs/adr/` (to confirm the idea was not previously rejected) and against live code (spawning a fast read-only `utility` research subagent in `{{SUBAGENT_MODEL_UTILITY}}` if the target module is outside the current session's context), then place the item directly into its matching tier in [`docs/backlog.md`](../../docs/backlog.md):
      - **`Do next`** — High-leverage, unblocked, spec-complete items ready for immediate execution or [`skills/dispatch/SKILL.md`](../dispatch/SKILL.md) (`Open Decisions = 0`, identified Core files, and verification command).

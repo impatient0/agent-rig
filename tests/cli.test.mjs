@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, symlinkSync, rmSync, readdirSync, copyFileSync, chmodSync, readlinkSync, statSync } from 'node:fs';
@@ -53,6 +53,26 @@ import {
 } from '../bin/rig.mjs';
 import { isRiggedRepo } from '../hooks/guard-main-checkout-edits.mjs';
 
+let suiteHome = null;
+const originalHome = process.env.HOME;
+
+before(() => {
+  suiteHome = mkdtempSync(path.join(tmpdir(), 'rig-cli-suite-home-'));
+  process.env.HOME = suiteHome;
+});
+
+after(() => {
+  if (originalHome === undefined) {
+    delete process.env.HOME;
+  } else {
+    process.env.HOME = originalHome;
+  }
+  if (suiteHome) {
+    rmSync(suiteHome, { recursive: true, force: true });
+    suiteHome = null;
+  }
+});
+
 function makeRepoWithHistory(prefix) {
   const root = mkdtempSync(path.join(tmpdir(), prefix));
   const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -106,8 +126,9 @@ test('attachMainCheckout re-attaches a detached clean checkout to main and detec
 
 test('initRepo on a main checkout with history scaffolds into a linked worktree that can commit', () => {
   const { root, git, cleanup } = makeRepoWithHistory('rig-init-history-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-history-home-'));
   try {
-    const res = initRepo(root, { worktrees: true });
+    const res = initRepo(root, { worktrees: true, homeDir: fakeHome });
     const wt = path.join(root, '.worktrees/rig-init');
     assert.equal(res.initWorktree.path, wt);
     assert.equal(res.initWorktree.branch, INIT_WORKTREE_BRANCH);
@@ -140,32 +161,36 @@ test('initRepo on a main checkout with history scaffolds into a linked worktree 
     assert.equal(commit.status, 0, commit.stderr);
 
     // Running rig init again reuses the worktree instead of failing.
-    const again = initRepo(root, { worktrees: true });
+    const again = initRepo(root, { worktrees: true, homeDir: fakeHome });
     assert.equal(again.initWorktree.reused, true);
   } finally {
     cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
 test('initRepo on a repository without README does not scaffold README.md', () => {
   const { root, git, cleanup } = makeRepoWithHistory('custom-service-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-noreadme-home-'));
   try {
     git(root, 'rm', '-q', 'README.md');
     git(root, 'commit', '-qm', 'remove legacy readme');
-    const res = initRepo(root, { worktrees: true });
+    const res = initRepo(root, { worktrees: true, homeDir: fakeHome });
     const wt = res.initWorktree.path;
     assert.equal(existsSync(path.join(wt, 'README.md')), false);
   } finally {
     cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
 test('initRepo targeting a linked worktree scaffolds in place and leaves the main checkout attached', () => {
   const { root, git, cleanup } = makeRepoWithHistory('rig-init-linked-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-linked-home-'));
   try {
     const wt = path.join(root, '.worktrees/onboard');
     git(root, 'worktree', 'add', '-q', '-b', 'chore/onboard', wt, 'main');
-    const res = initRepo(wt, { worktrees: true });
+    const res = initRepo(wt, { worktrees: true, homeDir: fakeHome });
     assert.equal(res.initWorktree, null);
     assert.equal(res.dir, wt);
     assert.ok(existsSync(path.join(wt, 'AGENTS.md')));
@@ -174,6 +199,7 @@ test('initRepo targeting a linked worktree scaffolds in place and leaves the mai
     assert.equal(git(wt, 'symbolic-ref', '--short', 'HEAD').stdout.trim(), 'chore/onboard');
   } finally {
     cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -195,7 +221,7 @@ test('detectHarnesses, installRig, and updateRig manage state, hydrate roles, an
     assert.match(readFileSync(wrapperBin, 'utf8'), /exec /);
 
     // Invoking rig via wrapper script must execute main()
-    const cliRun = spawnSync(wrapperBin, ['status', RIG_ROOT], { encoding: 'utf8' });
+    const cliRun = spawnSync(wrapperBin, ['status', RIG_ROOT], { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } });
     assert.equal(cliRun.status, 0, cliRun.stderr);
     assert.equal(JSON.parse(cliRun.stdout).hasAgentsMd, true);
 
@@ -498,9 +524,10 @@ test('updateRig refreshes repo git hooks without overwriting user-edited AGENTS.
 
 test('lightweight initRepo scaffolds a clean project that passes rig check-docs and rig reflow-docs immediately', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rig-init-light-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-light-home-'));
   try {
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-    const res = initRepo(dir, { selfContained: false, worktrees: true, ui: true });
+    const res = initRepo(dir, { selfContained: false, worktrees: true, ui: true, homeDir: fakeHome });
     assert.equal(res.hooksConfigured, true);
     assert.ok(existsSync(path.join(dir, 'AGENTS.md')));
     assert.ok(existsSync(path.join(dir, 'docs/backlog.md')));
@@ -515,11 +542,13 @@ test('lightweight initRepo scaffolds a clean project that passes rig check-docs 
     assert.equal(checkFormat.status, 0, `${checkFormat.stdout}${checkFormat.stderr}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
 test('self-contained initRepo bundles skills, subagents, rules, hooks, and linters into the target repo', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rig-init-self-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-self-home-'));
   try {
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
 
@@ -536,7 +565,7 @@ test('self-contained initRepo bundles skills, subagents, rules, hooks, and linte
     }
 
     initRepo(dir, { selfContained: true, worktrees: true, harness: 'claude', homeDir: false });
-    const st = statusRepo(dir);
+    const st = statusRepo(dir, { homeDir: fakeHome });
     assert.equal(st.mode, 'self-contained');
     assert.equal(st.skills.local.length, listSkills(path.join(RIG_ROOT, 'skills')).length);
     assert.equal(st.skills.effective.length, listSkills(path.join(RIG_ROOT, 'skills')).length);
@@ -560,6 +589,7 @@ test('self-contained initRepo bundles skills, subagents, rules, hooks, and linte
     assert.equal(checkFormat.status, 0, `${checkFormat.stdout}${checkFormat.stderr}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -602,98 +632,103 @@ test('both Antigravity and Claude Code plugin manifests are valid and point to e
 });
 
 test('loadCatalog, resolveSubagentModel, resolveProfile, and hydrateText enforce data-driven resolution without hardcoded model names', () => {
-  const catalog = loadCatalog(RIG_ROOT);
-  assert.ok(catalog.harnesses.antigravity);
-  assert.ok(catalog.harnesses.claude);
-  assert.ok(catalog.models['gemini-4-carbon']);
-  assert.ok(catalog.models['gemini-4-neon']);
-  assert.ok(catalog.models['gemini-4-hydrogen-tiered-xhigh']);
-  assert.ok(catalog.models['gemini-4-hydrogen-tiered-high']);
-  assert.ok(catalog.models['gemini-3.5-flash-lite']);
-  assert.ok(catalog.models['claude-fable-5-2']);
-  assert.ok(catalog.models['claude-opus-5-5']);
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-profile-home-'));
+  try {
+    const catalog = loadCatalog(RIG_ROOT);
+    assert.ok(catalog.harnesses.antigravity);
+    assert.ok(catalog.harnesses.claude);
+    assert.ok(catalog.models['gemini-4-carbon']);
+    assert.ok(catalog.models['gemini-4-neon']);
+    assert.ok(catalog.models['gemini-4-hydrogen-tiered-xhigh']);
+    assert.ok(catalog.models['gemini-4-hydrogen-tiered-high']);
+    assert.ok(catalog.models['gemini-3.5-flash-lite']);
+    assert.ok(catalog.models['claude-fable-5-2']);
+    assert.ok(catalog.models['claude-opus-5-5']);
 
-  // Builtin model mappings
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-carbon', null, { rigRoot: RIG_ROOT }), 'inherit');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-neon', null, { rigRoot: RIG_ROOT }), 'inherit');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-xhigh', null, { rigRoot: RIG_ROOT }), 'pro');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-high', null, { rigRoot: RIG_ROOT }), 'flash');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen', null, { rigRoot: RIG_ROOT }), 'flash');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-3-8-flash', null, { rigRoot: RIG_ROOT }), 'flash');
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-3.5-flash-lite', null, { rigRoot: RIG_ROOT }), 'flash_lite');
-  assert.equal(resolveSubagentModel('claude', 'claude-fable-5-2', null, { rigRoot: RIG_ROOT }), 'fable');
-  assert.equal(resolveSubagentModel('claude', 'claude-opus-5-5', null, { rigRoot: RIG_ROOT }), 'opus');
-  assert.equal(resolveSubagentModel('claude', 'claude-sonnet-5-5', null, { rigRoot: RIG_ROOT }), 'sonnet');
-  assert.equal(resolveSubagentModel('claude', 'claude-haiku-5-5', null, { rigRoot: RIG_ROOT }), 'haiku');
+    // Builtin model mappings
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-carbon', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'inherit');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-neon', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'inherit');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-xhigh', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'pro');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-high', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-3-8-flash', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-3.5-flash-lite', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash_lite');
+    assert.equal(resolveSubagentModel('claude', 'claude-fable-5-2', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'fable');
+    assert.equal(resolveSubagentModel('claude', 'claude-opus-5-5', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'opus');
+    assert.equal(resolveSubagentModel('claude', 'claude-sonnet-5-5', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'sonnet');
+    assert.equal(resolveSubagentModel('claude', 'claude-haiku-5-5', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'haiku');
 
-  // Explicit selector wins
-  assert.equal(resolveSubagentModel('antigravity', 'gemini-4-neon', 'flash_lite', { rigRoot: RIG_ROOT }), 'flash_lite');
+    // Explicit selector wins
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-neon', 'flash_lite', { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash_lite');
 
-  // Custom user-defined model from config
-  const customConfig = {
-    models: {
-      'custom-llama': {
-        subagentSelector: {
-          antigravity: 'flash',
+    // Custom user-defined model from config
+    const customConfig = {
+      models: {
+        'custom-llama': {
+          subagentSelector: {
+            antigravity: 'flash',
+          },
         },
       },
-    },
-  };
-  assert.equal(resolveSubagentModel('antigravity', 'custom-llama', null, { rigRoot: RIG_ROOT, userConfig: customConfig }), 'flash');
+    };
+    assert.equal(resolveSubagentModel('antigravity', 'custom-llama', null, { rigRoot: RIG_ROOT, homeDir: fakeHome, userConfig: customConfig }), 'flash');
 
-  // Fallback for unknown model to harness defaultSubagentSelector
-  assert.equal(resolveSubagentModel('antigravity', 'completely-unknown-model', null, { rigRoot: RIG_ROOT }), 'inherit');
+    // Fallback for unknown model to harness defaultSubagentSelector
+    assert.equal(resolveSubagentModel('antigravity', 'completely-unknown-model', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'inherit');
 
-  // Profile resolution across built-in presets
-  const profile = resolveProfile('antigravity', { rigRoot: RIG_ROOT });
-  assert.equal(profile.harness, 'antigravity');
-  assert.equal(profile.profileName, 'antigravity-pro');
-  assert.deepEqual(Object.keys(profile.roles).sort(), ['architect', 'utility', 'verifier', 'worker']);
-  assert.equal(profile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(profile.roles.worker.subagentModel, 'flash');
-  assert.equal(profile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(profile.roles.verifier.subagentModel, 'flash');
-  assert.equal(profile.roles.utility.model, 'gemini-3.5-flash-lite');
-  assert.equal(profile.roles.utility.subagentModel, 'flash_lite');
+    // Profile resolution across built-in presets
+    const profile = resolveProfile('antigravity', { rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(profile.harness, 'antigravity');
+    assert.equal(profile.profileName, 'antigravity-pro');
+    assert.deepEqual(Object.keys(profile.roles).sort(), ['architect', 'utility', 'verifier', 'worker']);
+    assert.equal(profile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(profile.roles.worker.subagentModel, 'flash');
+    assert.equal(profile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(profile.roles.verifier.subagentModel, 'flash');
+    assert.equal(profile.roles.utility.model, 'gemini-3.5-flash-lite');
+    assert.equal(profile.roles.utility.subagentModel, 'flash_lite');
 
-  const ultraProfile = resolveProfile('antigravity', { profileName: 'antigravity-ultra', rigRoot: RIG_ROOT });
-  assert.equal(ultraProfile.roles.architect.model, 'gemini-4-carbon');
-  assert.equal(ultraProfile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(ultraProfile.roles.worker.subagentModel, 'flash');
-  assert.equal(ultraProfile.roles.worker.effort, 'high');
-  assert.equal(ultraProfile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
-  assert.equal(ultraProfile.roles.verifier.subagentModel, 'flash');
+    const ultraProfile = resolveProfile('antigravity', { profileName: 'antigravity-ultra', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(ultraProfile.roles.architect.model, 'gemini-4-carbon');
+    assert.equal(ultraProfile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(ultraProfile.roles.worker.subagentModel, 'flash');
+    assert.equal(ultraProfile.roles.worker.effort, 'high');
+    assert.equal(ultraProfile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(ultraProfile.roles.verifier.subagentModel, 'flash');
 
-  const claudePro = resolveProfile('claude', { profileName: 'claude-pro', rigRoot: RIG_ROOT });
-  assert.equal(claudePro.roles.architect.model, 'claude-opus-5-5');
-  assert.equal(claudePro.roles.architect.effort, 'medium');
-  assert.equal(claudePro.roles.verifier.model, 'claude-sonnet-5-5');
-  assert.equal(claudePro.roles.verifier.effort, 'medium');
+    const claudePro = resolveProfile('claude', { profileName: 'claude-pro', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(claudePro.roles.architect.model, 'claude-opus-5-5');
+    assert.equal(claudePro.roles.architect.effort, 'medium');
+    assert.equal(claudePro.roles.verifier.model, 'claude-sonnet-5-5');
+    assert.equal(claudePro.roles.verifier.effort, 'medium');
 
-  const claudeMax = resolveProfile('claude', { profileName: 'claude-max', rigRoot: RIG_ROOT });
-  assert.equal(claudeMax.roles.worker.model, 'claude-sonnet-5-5');
-  assert.equal(claudeMax.roles.worker.subagentModel, 'sonnet');
-  assert.equal(claudeMax.roles.worker.effort, 'high');
-  assert.equal(claudeMax.roles.verifier.effort, 'medium');
+    const claudeMax = resolveProfile('claude', { profileName: 'claude-max', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(claudeMax.roles.worker.model, 'claude-sonnet-5-5');
+    assert.equal(claudeMax.roles.worker.subagentModel, 'sonnet');
+    assert.equal(claudeMax.roles.worker.effort, 'high');
+    assert.equal(claudeMax.roles.verifier.effort, 'medium');
 
-  const codexDefault = resolveProfile('codex', { profileName: 'codex-default', rigRoot: RIG_ROOT });
-  assert.equal(codexDefault.roles.verifier.model, 'gpt-6.2-sol');
-  assert.equal(codexDefault.roles.verifier.effort, 'medium');
+    const codexDefault = resolveProfile('codex', { profileName: 'codex-default', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(codexDefault.roles.verifier.model, 'gpt-6.2-sol');
+    assert.equal(codexDefault.roles.verifier.effort, 'medium');
 
-  const cursorDefault = resolveProfile('cursor', { profileName: 'cursor-default', rigRoot: RIG_ROOT });
-  assert.equal(cursorDefault.roles.verifier.model, 'claude-sonnet-5-5');
-  assert.equal(cursorDefault.roles.verifier.effort, 'medium');
+    const cursorDefault = resolveProfile('cursor', { profileName: 'cursor-default', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(cursorDefault.roles.verifier.model, 'claude-sonnet-5-5');
+    assert.equal(cursorDefault.roles.verifier.effort, 'medium');
 
-  // Hydration replaces all placeholders
-  const sampleTemplate = 'Profile: {{RIG_PROFILE}} for {{RIG_HARNESS}}. Worker: {{SUBAGENT_MODEL_WORKER}} ({{MODEL_WORKER}}, {{EFFORT_WORKER}}). Verifier: {{SUBAGENT_MODEL_VERIFIER}}.';
-  const hydrated = hydrateText(sampleTemplate, profile);
-  assert.equal(hydrated, 'Profile: antigravity-pro for antigravity. Worker: flash (gemini-4-hydrogen-tiered-high, high). Verifier: flash.');
+    // Hydration replaces all placeholders
+    const sampleTemplate = 'Profile: {{RIG_PROFILE}} for {{RIG_HARNESS}}. Worker: {{SUBAGENT_MODEL_WORKER}} ({{MODEL_WORKER}}, {{EFFORT_WORKER}}). Verifier: {{SUBAGENT_MODEL_VERIFIER}}.';
+    const hydrated = hydrateText(sampleTemplate, profile);
+    assert.equal(hydrated, 'Profile: antigravity-pro for antigravity. Worker: flash (gemini-4-hydrogen-tiered-high, high). Verifier: flash.');
 
-  // Hydration fails on unresolved token
-  assert.throws(
-    () => hydrateText('Oops {{UNKNOWN_TOKEN}}', profile),
-    /Unresolved template placeholder\(s\) in hydrated content: \{\{UNKNOWN_TOKEN\}\}/,
-  );
+    // Hydration fails on unresolved token
+    assert.throws(
+      () => hydrateText('Oops {{UNKNOWN_TOKEN}}', profile),
+      /Unresolved template placeholder\(s\) in hydrated content: \{\{UNKNOWN_TOKEN\}\}/,
+    );
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });
 
 test('rig profile and rig model resolve inspect, switch, and set profile roles', () => {
@@ -898,7 +933,7 @@ test('buildHookCommand wraps node execution with fail-safe error message', () =>
   writeFileSync(scriptFile, 'process.stdout.write("OK");');
   try {
     const passCmd = buildHookCommand(scriptFile, '', { nodeBin: process.execPath });
-    const passRun = spawnSync('/bin/sh', ['-c', passCmd], { encoding: 'utf8' });
+    const passRun = spawnSync('/bin/sh', ['-c', passCmd], { encoding: 'utf8', env: { ...process.env, HOME: '/empty' } });
     assert.equal(passRun.status, 0);
     assert.equal(passRun.stdout, 'OK');
   } finally {
@@ -983,18 +1018,22 @@ test('buildRigWrapperScript generates executable shell wrapper with fail-safe er
 
   // Executing with the real process.execPath executes successfully
   const validWrapper = buildRigWrapperScript(path.join(RIG_ROOT, 'bin/rig.mjs'), { nodeBin: process.execPath });
-  const validRun = spawnSync('/bin/sh', ['-c', validWrapper, '--', 'status', RIG_ROOT], { encoding: 'utf8' });
+  const validRun = spawnSync('/bin/sh', ['-c', validWrapper, '--', 'status', RIG_ROOT], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: '/empty' },
+  });
   assert.equal(validRun.status, 0, validRun.stderr);
   assert.equal(JSON.parse(validRun.stdout).hasAgentsMd, true);
 });
 
 test('initRepo and updateRepo accept --harness and probe target repo harness', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rig-harness-opt-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-harness-opt-home-'));
   try {
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
 
     // 1. Explicit --harness antigravity on initRepo
-    initRepo(dir, { selfContained: true, worktrees: true, harness: 'antigravity' });
+    initRepo(dir, { selfContained: true, worktrees: true, harness: 'antigravity', homeDir: fakeHome });
     const workerContent = readFileSync(path.join(dir, '.gemini/agents/worker.md'), 'utf8');
     assert.match(workerContent, /model: flash/);
     assert.match(workerContent, /gemini-4-hydrogen/);
@@ -1013,7 +1052,7 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
     assert.equal(checkLinks.status, 0, `${checkLinks.stdout}${checkLinks.stderr}`);
 
     // 2. updateRepo with explicit harness overrides
-    updateRepo(dir, { harness: 'claude' });
+    updateRepo(dir, { harness: 'claude', homeDir: fakeHome });
     const updatedWorker = readFileSync(path.join(dir, '.claude/agents/worker.md'), 'utf8');
     assert.match(updatedWorker, /model: sonnet/);
     assert.match(updatedWorker, /claude-sonnet-5-5/);
@@ -1022,7 +1061,7 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
     mkdirSync(path.join(dir, '.gemini'), { recursive: true });
     assert.equal(detectRepoHarness(dir), 'antigravity');
 
-    updateRepo(dir); // probes .gemini -> antigravity
+    updateRepo(dir, { homeDir: fakeHome }); // probes .gemini -> antigravity
     const probedWorker = readFileSync(path.join(dir, '.gemini/agents/worker.md'), 'utf8');
     assert.match(probedWorker, /model: flash/);
     assert.match(probedWorker, /gemini-4-hydrogen/);
@@ -1053,6 +1092,7 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -1121,78 +1161,83 @@ test('detectExistingHookManager and getHookChainingGuidance detect hook runners 
 });
 
 test('initRepo preserves pre-existing hook runners and avoids destroying git hook configuration unless forced', () => {
-  // Test with .husky
-  const { root: huskyRoot, git: gitHusky, cleanup: cleanupHusky } = makeRepoWithHistory('rig-init-husky-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-init-hooks-home-'));
   try {
-    mkdirSync(path.join(huskyRoot, '.husky'));
-    const res = initRepo(huskyRoot, { worktrees: true });
-    assert.equal(res.hooksConfigured, false);
-    assert.equal(res.existingHookManager?.name, 'Husky');
-    assert.match(res.hookWarning, /Existing git hook manager detected \(Husky/);
-    assert.match(res.chainingGuidance, /\.husky\/pre-commit/);
-    // core.hooksPath should NOT be set
-    const hooksPathRes = gitHusky(huskyRoot, 'config', '--get', 'core.hooksPath');
-    assert.notEqual(hooksPathRes.stdout.trim(), '.rig/hooks');
-    // Pre-commit script is still scaffolded so the user can chain it
-    assert.ok(existsSync(path.join(res.dir, '.rig/hooks/pre-commit')));
+    // Test with .husky
+    const { root: huskyRoot, git: gitHusky, cleanup: cleanupHusky } = makeRepoWithHistory('rig-init-husky-');
+    try {
+      mkdirSync(path.join(huskyRoot, '.husky'));
+      const res = initRepo(huskyRoot, { worktrees: true, homeDir: fakeHome });
+      assert.equal(res.hooksConfigured, false);
+      assert.equal(res.existingHookManager?.name, 'Husky');
+      assert.match(res.hookWarning, /Existing git hook manager detected \(Husky/);
+      assert.match(res.chainingGuidance, /\.husky\/pre-commit/);
+      // core.hooksPath should NOT be set
+      const hooksPathRes = gitHusky(huskyRoot, 'config', '--get', 'core.hooksPath');
+      assert.notEqual(hooksPathRes.stdout.trim(), '.rig/hooks');
+      // Pre-commit script is still scaffolded so the user can chain it
+      assert.ok(existsSync(path.join(res.dir, '.rig/hooks/pre-commit')));
 
-    // Re-running with force: true overrides
-    const forceRes = initRepo(huskyRoot, { worktrees: true, force: true });
-    assert.equal(forceRes.hooksConfigured, true);
-    assert.equal(gitHusky(huskyRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
-  } finally {
-    cleanupHusky();
-  }
+      // Re-running with force: true overrides
+      const forceRes = initRepo(huskyRoot, { worktrees: true, force: true, homeDir: fakeHome });
+      assert.equal(forceRes.hooksConfigured, true);
+      assert.equal(gitHusky(huskyRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
+    } finally {
+      cleanupHusky();
+    }
 
-  // Test with lefthook.yml
-  const { root: lfRoot, git: gitLf, cleanup: cleanupLf } = makeRepoWithHistory('rig-init-lf-');
-  try {
-    writeFileSync(path.join(lfRoot, 'lefthook.yml'), 'pre-commit:\n');
-    const res = initRepo(lfRoot, { worktrees: true });
-    assert.equal(res.hooksConfigured, false);
-    assert.equal(res.existingHookManager?.name, 'Lefthook');
-    assert.match(res.hookWarning, /Lefthook/);
-    assert.match(res.chainingGuidance, /lefthook\.yml/);
-    assert.notEqual(gitLf(lfRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
-  } finally {
-    cleanupLf();
-  }
+    // Test with lefthook.yml
+    const { root: lfRoot, git: gitLf, cleanup: cleanupLf } = makeRepoWithHistory('rig-init-lf-');
+    try {
+      writeFileSync(path.join(lfRoot, 'lefthook.yml'), 'pre-commit:\n');
+      const res = initRepo(lfRoot, { worktrees: true, homeDir: fakeHome });
+      assert.equal(res.hooksConfigured, false);
+      assert.equal(res.existingHookManager?.name, 'Lefthook');
+      assert.match(res.hookWarning, /Lefthook/);
+      assert.match(res.chainingGuidance, /lefthook\.yml/);
+      assert.notEqual(gitLf(lfRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
+    } finally {
+      cleanupLf();
+    }
 
-  // Test with .pre-commit-config.yaml
-  const { root: pcRoot, git: gitPc, cleanup: cleanupPc } = makeRepoWithHistory('rig-init-pc-');
-  try {
-    writeFileSync(path.join(pcRoot, '.pre-commit-config.yaml'), 'repos: []\n');
-    const res = initRepo(pcRoot, { worktrees: true });
-    assert.equal(res.hooksConfigured, false);
-    assert.equal(res.existingHookManager?.name, 'pre-commit');
-    assert.match(res.hookWarning, /pre-commit/);
-    assert.match(res.chainingGuidance, /\.pre-commit-config\.yaml/);
-    assert.notEqual(gitPc(pcRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
-  } finally {
-    cleanupPc();
-  }
+    // Test with .pre-commit-config.yaml
+    const { root: pcRoot, git: gitPc, cleanup: cleanupPc } = makeRepoWithHistory('rig-init-pc-');
+    try {
+      writeFileSync(path.join(pcRoot, '.pre-commit-config.yaml'), 'repos: []\n');
+      const res = initRepo(pcRoot, { worktrees: true, homeDir: fakeHome });
+      assert.equal(res.hooksConfigured, false);
+      assert.equal(res.existingHookManager?.name, 'pre-commit');
+      assert.match(res.hookWarning, /pre-commit/);
+      assert.match(res.chainingGuidance, /\.pre-commit-config\.yaml/);
+      assert.notEqual(gitPc(pcRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.rig/hooks');
+    } finally {
+      cleanupPc();
+    }
 
-  // Test with custom core.hooksPath already configured
-  const { root: customRoot, git: gitCustom, cleanup: cleanupCustom } = makeRepoWithHistory('rig-init-custom-');
-  try {
-    gitCustom(customRoot, 'config', 'core.hooksPath', '.custom-hooks');
-    const res = initRepo(customRoot, { worktrees: true });
-    assert.equal(res.hooksConfigured, false);
-    assert.equal(res.existingHookManager?.type, 'custom');
-    assert.equal(gitCustom(customRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.custom-hooks');
-  } finally {
-    cleanupCustom();
-  }
+    // Test with custom core.hooksPath already configured
+    const { root: customRoot, git: gitCustom, cleanup: cleanupCustom } = makeRepoWithHistory('rig-init-custom-');
+    try {
+      gitCustom(customRoot, 'config', 'core.hooksPath', '.custom-hooks');
+      const res = initRepo(customRoot, { worktrees: true, homeDir: fakeHome });
+      assert.equal(res.hooksConfigured, false);
+      assert.equal(res.existingHookManager?.type, 'custom');
+      assert.equal(gitCustom(customRoot, 'config', '--get', 'core.hooksPath').stdout.trim(), '.custom-hooks');
+    } finally {
+      cleanupCustom();
+    }
 
-  // Test that core.hooksPath set to .rig/hooks or scripts/git-hooks is recognized as agent-rig (not custom)
-  const { root: rigHooksRoot, git: gitRigHooks, cleanup: cleanupRigHooks } = makeRepoWithHistory('rig-init-righooks-');
-  try {
-    gitRigHooks(rigHooksRoot, 'config', 'core.hooksPath', '.rig/hooks');
-    assert.equal(detectExistingHookManager(rigHooksRoot), null);
-    gitRigHooks(rigHooksRoot, 'config', 'core.hooksPath', 'scripts/git-hooks');
-    assert.equal(detectExistingHookManager(rigHooksRoot), null);
+    // Test that core.hooksPath set to .rig/hooks or scripts/git-hooks is recognized as agent-rig (not custom)
+    const { root: rigHooksRoot, git: gitRigHooks, cleanup: cleanupRigHooks } = makeRepoWithHistory('rig-init-righooks-');
+    try {
+      gitRigHooks(rigHooksRoot, 'config', 'core.hooksPath', '.rig/hooks');
+      assert.equal(detectExistingHookManager(rigHooksRoot), null);
+      gitRigHooks(rigHooksRoot, 'config', 'core.hooksPath', 'scripts/git-hooks');
+      assert.equal(detectExistingHookManager(rigHooksRoot), null);
+    } finally {
+      cleanupRigHooks();
+    }
   } finally {
-    cleanupRigHooks();
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -1350,6 +1395,7 @@ test('initRepo on already-rigged repository delegates to attachRepo without spaw
     // End-to-end CLI execution: rig attach <root> --home <fakeHome>
     const cliRes = spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), 'attach', root, '--home', fakeHome], {
       encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
     });
     assert.equal(cliRes.status, 0, cliRes.stderr);
     assert.match(cliRes.stdout, /rig attach/);
@@ -1447,6 +1493,7 @@ test('ejectRepo and CLI rig eject work from linked worktree and clean legacy scr
 
     const cliRes = spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), 'eject', root, '--home', fakeHome], {
       encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
     });
     assert.equal(cliRes.status, 0, cliRes.stderr);
     assert.match(cliRes.stdout, /rig eject/);
@@ -1552,13 +1599,13 @@ test('checkRepoPendingUpdates detects pending updates across lightweight and sel
     initRepo(lightRepo, { selfContained: false, worktrees: true, homeDir: fakeHome });
 
     // Up-to-date lightweight repo has no pending updates
-    const lightCheck = checkRepoPendingUpdates(lightRepo);
+    const lightCheck = checkRepoPendingUpdates(lightRepo, { homeDir: fakeHome });
     assert.equal(lightCheck.hasPendingUpdates, false);
     assert.equal(lightCheck.pendingFiles.length, 0);
 
     // Modify .rig/hooks/pre-commit in lightweight repo -> detected as pending
     writeFileSync(path.join(lightRepo, '.rig/hooks/pre-commit'), '#!/bin/sh\n# outdated hook\n');
-    const lightPending = checkRepoPendingUpdates(lightRepo);
+    const lightPending = checkRepoPendingUpdates(lightRepo, { homeDir: fakeHome });
     assert.equal(lightPending.hasPendingUpdates, true);
     assert.ok(lightPending.pendingFiles.some((f) => f.endsWith('.rig/hooks/pre-commit')));
 
@@ -1567,12 +1614,12 @@ test('checkRepoPendingUpdates detects pending updates across lightweight and sel
     initRepo(selfRepo, { selfContained: true, worktrees: true, homeDir: fakeHome, harness: 'antigravity' });
 
     // Fresh self-contained repo has no pending updates
-    const selfCheck = checkRepoPendingUpdates(selfRepo);
+    const selfCheck = checkRepoPendingUpdates(selfRepo, { homeDir: fakeHome });
     assert.equal(selfCheck.hasPendingUpdates, false);
 
     // Tamper with vendored .rig/bin/rig.mjs
     writeFileSync(path.join(selfRepo, '.rig/bin/rig.mjs'), '#!/usr/bin/env node\n// outdated\n');
-    const selfPending = checkRepoPendingUpdates(selfRepo);
+    const selfPending = checkRepoPendingUpdates(selfRepo, { homeDir: fakeHome });
     assert.equal(selfPending.hasPendingUpdates, true);
     assert.ok(selfPending.pendingFiles.some((f) => f.endsWith('.rig/bin/rig.mjs')));
   } finally {
@@ -1584,6 +1631,7 @@ test('checkRepoPendingUpdates detects pending updates across lightweight and sel
 
 test('updateRepo skips self-copy when dir equals rigRoot instead of throwing ERR_FS_CP_EINVAL', () => {
   const fakeRig = mkdtempSync(path.join(tmpdir(), 'rig-self-upd-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-self-upd-home-'));
   try {
     mkdirSync(path.join(fakeRig, '.rig/hooks'), { recursive: true });
     mkdirSync(path.join(fakeRig, 'templates'), { recursive: true });
@@ -1593,7 +1641,7 @@ test('updateRepo skips self-copy when dir equals rigRoot instead of throwing ERR
     copyFileSync(path.join(RIG_ROOT, 'rules/AGENTS.md'), path.join(fakeRig, 'rules/AGENTS.md'));
     writeFileSync(path.join(fakeRig, 'AGENTS.md'), '<!-- AGENT-RIG:START -->\noutdated\n<!-- AGENT-RIG:END -->\n\n# Context\n');
 
-    const res = updateRepo(fakeRig, { rigRoot: fakeRig, harness: 'antigravity' });
+    const res = updateRepo(fakeRig, { rigRoot: fakeRig, harness: 'antigravity', homeDir: fakeHome });
     assert.ok(res.copied.includes(path.join(fakeRig, 'AGENTS.md')));
     const updatedAgents = readFileSync(path.join(fakeRig, 'AGENTS.md'), 'utf8');
     assert.doesNotMatch(updatedAgents, /\boutdated\b/);
@@ -1601,6 +1649,7 @@ test('updateRepo skips self-copy when dir equals rigRoot instead of throwing ERR
     assert.doesNotMatch(updatedAgents, /antigravity-pro/);
   } finally {
     rmSync(fakeRig, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -1636,6 +1685,7 @@ test('detectRepoHarness when both plugin.json and .claude-plugin exist vs. when 
 
 test('updateRepo and checkRepoPendingUpdates when dir === rigRoot refresh AGENTS.md with antigravity profile without vendoring or overwriting templates', () => {
   const fakeRig = mkdtempSync(path.join(tmpdir(), 'rig-self-root-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-self-root-home-'));
   try {
     // Set up a mock agent-rig root repository
     mkdirSync(path.join(fakeRig, '.rig/hooks'), { recursive: true });
@@ -1667,12 +1717,12 @@ test('updateRepo and checkRepoPendingUpdates when dir === rigRoot refresh AGENTS
     );
 
     // 1. checkRepoPendingUpdates should detect AGENTS.md pending update, but NOT vendored files or source templates
-    const pendingBefore = checkRepoPendingUpdates(fakeRig, { rigRoot: fakeRig });
+    const pendingBefore = checkRepoPendingUpdates(fakeRig, { rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(pendingBefore.hasPendingUpdates, true);
     assert.deepEqual(pendingBefore.pendingFiles, [path.join(fakeRig, 'AGENTS.md')]);
 
     // 2. updateRepo on fakeRig with dir === rigRoot without explicit harness (should default to antigravity)
-    const res = updateRepo(fakeRig, { rigRoot: fakeRig });
+    const res = updateRepo(fakeRig, { rigRoot: fakeRig, homeDir: fakeHome });
     assert.ok(res.copied.includes(path.join(fakeRig, 'AGENTS.md')));
 
     // AGENTS.md is refreshed with profile-agnostic universal rules and relative links (skills/..., agents/..., rules/...)
@@ -1695,11 +1745,12 @@ test('updateRepo and checkRepoPendingUpdates when dir === rigRoot refresh AGENTS
     assert.equal(existsSync(path.join(fakeRig, '.rig/templates/profiles.json')), false);
 
     // 3. checkRepoPendingUpdates after updateRepo should report clean (no pending updates)
-    const pendingAfter = checkRepoPendingUpdates(fakeRig, { rigRoot: fakeRig });
+    const pendingAfter = checkRepoPendingUpdates(fakeRig, { rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(pendingAfter.hasPendingUpdates, false);
     assert.equal(pendingAfter.pendingFiles.length, 0);
   } finally {
     rmSync(fakeRig, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -1813,7 +1864,7 @@ test('updateRig selective execution: allRepos and repoDir update clean repos and
     const cliNoop = spawnSync(
       process.execPath,
       [path.join(RIG_ROOT, 'bin/rig.mjs'), 'update', '--repo', cleanRepo, '--home', fakeHome],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
     );
     assert.equal(cliNoop.status, 0, cliNoop.stderr);
     assert.match(cliNoop.stdout, /repos refreshed: 0, up to date: 1/);
@@ -1918,7 +1969,7 @@ test('multi-environment self-contained repository lifecycle across all 4 harness
       git(repo, 'add', '-A');
       git(repo, 'commit', '-qm', 'chore: tamper vendored files');
 
-      const pending = checkRepoPendingUpdates(repo, { harness: h.id });
+      const pending = checkRepoPendingUpdates(repo, { harness: h.id, homeDir: fakeHome });
       assert.equal(pending.hasPendingUpdates, true);
       assert.ok(pending.pendingFiles.some((f) => f.endsWith('.rig/bin/rig.mjs')));
       assert.ok(pending.pendingFiles.some((f) => f.endsWith('skills/dispatch/SKILL.md')));
@@ -1928,7 +1979,7 @@ test('multi-environment self-contained repository lifecycle across all 4 harness
       assert.ok(upd.copied.some((f) => f.endsWith('.rig/bin/rig.mjs')));
       assert.doesNotMatch(readFileSync(path.join(repo, '.rig/bin/rig.mjs'), 'utf8'), /\/\/ outdated vendored rig/);
       assert.doesNotMatch(readFileSync(path.join(dotPath, 'skills/dispatch/SKILL.md'), 'utf8'), /# outdated dispatch skill/);
-      assert.equal(checkRepoPendingUpdates(repo, { harness: h.id }).hasPendingUpdates, false);
+      assert.equal(checkRepoPendingUpdates(repo, { harness: h.id, homeDir: fakeHome }).hasPendingUpdates, false);
       assert.equal(git(repo, 'status', '--porcelain').stdout.trim(), '');
 
       // 3. Test rig attach: detach HEAD and unset hooksPath, then attach restores them
@@ -2360,7 +2411,7 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     const cliRes = spawnSync(
       process.execPath,
       [path.join(RIG_ROOT, 'bin/rig.mjs'), 'status', attachedRepo, '--home', fakeHome],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
     );
     assert.equal(cliRes.status, 0, cliRes.stderr);
     const parsedCli = JSON.parse(cliRes.stdout.trim());
@@ -2564,35 +2615,41 @@ test('hydrating all canonical rules, agents, and skills Markdown files across ha
 
   const harnesses = ['antigravity', 'claude', 'codex', 'cursor', 'agensi'];
   const distributions = ['rig', 'standalone'];
-  const baseProfile = resolveProfile('antigravity', { rigRoot: RIG_ROOT });
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-hydrate-all-home-'));
+  try {
+    const baseProfile = resolveProfile('antigravity', { rigRoot: RIG_ROOT, homeDir: fakeHome });
 
-  let combinationCount = 0;
-  for (const file of mdFiles) {
-    const raw = readFileSync(file, 'utf8');
-    for (const harness of harnesses) {
-      const profile = harness === 'agensi' ? baseProfile : resolveProfile(harness, { rigRoot: RIG_ROOT });
-      for (const distribution of distributions) {
-        const hydrated = hydrateText(raw, profile, { harness, distribution });
-        assert.doesNotMatch(hydrated, /<!--\s*RIG:/, `Leftover RIG comment in ${file} for harness=${harness}, distribution=${distribution}`);
-        assert.doesNotMatch(hydrated, /\{\{[A-Z0-9_]+\}\}/, `Leftover placeholder in ${file} for harness=${harness}, distribution=${distribution}`);
-        assert.doesNotMatch(hydrated, /\n{3,}/, `Consecutive 3+ newlines in ${file} for harness=${harness}, distribution=${distribution}`);
+    let combinationCount = 0;
+    for (const file of mdFiles) {
+      const raw = readFileSync(file, 'utf8');
+      for (const harness of harnesses) {
+        const profile = harness === 'agensi' ? baseProfile : resolveProfile(harness, { rigRoot: RIG_ROOT, homeDir: fakeHome });
+        for (const distribution of distributions) {
+          const hydrated = hydrateText(raw, profile, { harness, distribution });
+          assert.doesNotMatch(hydrated, /<!--\s*RIG:/, `Leftover RIG comment in ${file} for harness=${harness}, distribution=${distribution}`);
+          assert.doesNotMatch(hydrated, /\{\{[A-Z0-9_]+\}\}/, `Leftover placeholder in ${file} for harness=${harness}, distribution=${distribution}`);
+          assert.doesNotMatch(hydrated, /\n{3,}/, `Consecutive 3+ newlines in ${file} for harness=${harness}, distribution=${distribution}`);
 
-        const reflowed = reflowMarkdown(hydrated);
-        assert.equal(
-          reflowed,
-          hydrated,
-          `Hydrated Markdown does not match reflowMarkdown in ${file} for harness=${harness}, distribution=${distribution}`,
-        );
-        combinationCount++;
+          const reflowed = reflowMarkdown(hydrated);
+          assert.equal(
+            reflowed,
+            hydrated,
+            `Hydrated Markdown does not match reflowMarkdown in ${file} for harness=${harness}, distribution=${distribution}`,
+          );
+          combinationCount++;
+        }
       }
     }
-  }
 
-  assert.equal(combinationCount, mdFiles.length * harnesses.length * distributions.length);
+    assert.equal(combinationCount, mdFiles.length * harnesses.length * distributions.length);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });
 
 test('checkRepoPendingUpdates and updateRepo prune obsolete skills from self-contained repositories', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rig-prune-self-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-prune-self-home-'));
   try {
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
     spawnSync('git', ['-C', dir, 'config', 'user.email', 'test@example.com']);
@@ -2607,15 +2664,16 @@ test('checkRepoPendingUpdates and updateRepo prune obsolete skills from self-con
     mkdirSync(legacySkillDir, { recursive: true });
     writeFileSync(path.join(legacySkillDir, 'SKILL.md'), '---\nname: backlog-audit\n---\n# Legacy\n', 'utf8');
 
-    const pending = checkRepoPendingUpdates(dir, { rigRoot: RIG_ROOT });
+    const pending = checkRepoPendingUpdates(dir, { rigRoot: RIG_ROOT, homeDir: fakeHome });
     assert.equal(pending.hasPendingUpdates, true);
     assert.ok(pending.pendingFiles.includes(legacySkillDir));
 
-    const res = updateRepo(dir, { rigRoot: RIG_ROOT, autoCommit: false });
+    const res = updateRepo(dir, { rigRoot: RIG_ROOT, autoCommit: false, homeDir: fakeHome });
     assert.ok(res.removed.includes(legacySkillDir));
     assert.equal(existsSync(legacySkillDir), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -2717,7 +2775,7 @@ test('initRepo and updateRepo seed .rig/deny when missing and never clobber exis
     spawnSync('git', ['-C', repo, 'add', '-A']);
     spawnSync('git', ['-C', repo, 'commit', '-qm', 'chore: remove deny for legacy simulation']);
 
-    const pending = checkRepoPendingUpdates(repo, { harness: 'claude' });
+    const pending = checkRepoPendingUpdates(repo, { harness: 'claude', homeDir: fakeHome });
     assert.equal(pending.hasPendingUpdates, true);
     assert.ok(pending.pendingFiles.includes(denyPath));
 
@@ -2725,7 +2783,7 @@ test('initRepo and updateRepo seed .rig/deny when missing and never clobber exis
     assert.equal(updSeed.committed, true, updSeed.commitError);
     assert.ok(existsSync(denyPath));
     assert.match(readFileSync(denyPath, 'utf8'), /@defaults/);
-    assert.equal(checkRepoPendingUpdates(repo, { harness: 'claude' }).hasPendingUpdates, false);
+    assert.equal(checkRepoPendingUpdates(repo, { harness: 'claude', homeDir: fakeHome }).hasPendingUpdates, false);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });

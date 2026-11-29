@@ -136,7 +136,30 @@ export function tokenize(seg) {
   return tokens;
 }
 
-/** Strips leading env assignments and wrapper binaries (`sudo`, `env`, `nohup`, `time`, `command`, `exec`). */
+const WRAPPER_SPECS = {
+  sudo: {
+    shortVal: new Set('ugCDRTprtUhac'.split('')),
+    longVal: new Set([
+      '--user', '--group', '--close-from', '--chdir', '--chroot',
+      '--command-timeout', '--prompt', '--role', '--type', '--other-user',
+      '--host', '--auth-type', '--login-class',
+    ]),
+  },
+  env: {
+    shortVal: new Set('uCSa'.split('')),
+    longVal: new Set(['--unset', '--chdir', '--split-string', '--argv0']),
+    singleDash: true,
+  },
+  exec: { shortVal: new Set(['a']) },
+  time: { shortVal: new Set(['f', 'o']), longVal: new Set(['--format', '--output']) },
+  nohup: {},
+  command: {},
+};
+
+/**
+ * Strips leading env assignments, wrapper binaries (`sudo`, `env`, `nohup`, `time`, `command`, `exec`),
+ * and their flags/option arguments (governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
+ */
 export function stripWrappers(tokens) {
   if (!Array.isArray(tokens)) {
     return { bin: null, rest: [], envAssignments: [], wrappers: [] };
@@ -147,8 +170,47 @@ export function stripWrappers(tokens) {
   while (i < tokens.length) {
     const t = tokens[i];
     if (ASSIGN_RE.test(t)) { envAssignments.push(t); i++; continue; }
-    if (WRAPPERS.has(t)) { wrappers.push(t); i++; continue; }
-    break;
+    const base = path.basename(t);
+    if (!WRAPPERS.has(base)) break;
+
+    if (base === 'command') {
+      let j = i + 1;
+      let isLookup = false;
+      while (j < tokens.length) {
+        const tok = tokens[j];
+        if (tok === '--' || !tok.startsWith('-') || tok === '-') break;
+        if (/^-[A-Za-z]*[vV]/.test(tok)) { isLookup = true; break; }
+        j++;
+      }
+      if (isLookup) break;
+    }
+
+    wrappers.push(base);
+    i++;
+    const spec = WRAPPER_SPECS[base];
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if (tok === '--') { i++; break; }
+      if (tok === '-') {
+        if (spec.singleDash) { i++; continue; }
+        break;
+      }
+      if (!tok.startsWith('-')) break;
+      if (tok.startsWith('--')) {
+        if (!tok.includes('=') && spec.longVal?.has(tok) && i + 1 < tokens.length) i++;
+        i++;
+        continue;
+      }
+      if (spec.shortVal) {
+        for (let c = 1; c < tok.length; c++) {
+          if (spec.shortVal.has(tok[c])) {
+            if (c === tok.length - 1 && i + 1 < tokens.length) i++;
+            break;
+          }
+        }
+      }
+      i++;
+    }
   }
   return {
     bin: tokens[i] ? path.basename(tokens[i]) : null,

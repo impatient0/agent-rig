@@ -658,3 +658,30 @@ test('IaC and remote orchestration guards remain silent in unrigged repositories
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });
+
+test('flagged wrappers are stripped uniformly across remote mutation guards while command -v stays allowed', () => {
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));
+  try {
+    const opts = { homeDir: fakeHome };
+    for (const cmd of [
+      'sudo -u deploy git push origin main',
+      'env -i ssh user@host ls',
+      'env -u AWS_PROFILE terraform apply',
+      'command -p gh pr create --fill',
+      'sudo -u alice crontab -e',
+      'env -i DOCKER_HOST=ssh://me@box docker ps',
+      'exec -a myssh ssh user@host uptime',
+    ]) {
+      assert.ok(checkCommand(cmd, root, opts), `expected ask for: ${cmd}`);
+    }
+
+    assert.equal(checkCommand('command -v ssh', root, opts), null);
+    assert.equal(checkCommand('command -V ansible-playbook', root, opts), null);
+    assert.equal(checkCommand('sudo -u alice crontab -l', root, opts), null);
+    assert.equal(checkCommand('env -i gh pr view 12', root, opts), null);
+  } finally {
+    cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

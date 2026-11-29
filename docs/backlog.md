@@ -15,22 +15,17 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
-- **Isolate `HOME` in hermetic `tests/cli.test.mjs` profile and repository initialization tests:**
-  `resolveProfile` and `initRepo` assertions in `tests/cli.test.mjs` fall back to `os.homedir()` when `homeDir` is omitted, reading the host's real `~/.config/agent-rig/config.json` (e.g., `antigravity-ultra`) or failing with `EROFS` inside sandboxed shells where `~/.config/agent-rig` is read-only.
-  Pass explicit temporary `homeDir` directories in those unit tests (or isolate `HOME` in the test runner) so `npm test` passes identically regardless of host `~/.config/agent-rig` state.
-  Core files: `tests/cli.test.mjs`.
+- **Forward `homeDir` through `initRepo` to `resolveProfile` and isolate remaining `homeDir` test calls:**
+  In `bin/rig.mjs`, `initRepo` invokes `resolveProfile` without forwarding `homeDir`, so callers passing an explicit `homeDir` still fall back to `os.homedir()` for profile resolution unless `process.env.HOME` is overridden.
+  Additionally, `updateRepo` in `tests/docsIndexCollectionsAndDescriptions.test.mjs` and `checkRepoPendingUpdates` in `tests/guard-secret-exposure.test.mjs` omit `homeDir`.
+  Forward `homeDir` to `resolveProfile` in `initRepo` (`bin/rig.mjs`) and pass explicit temporary `homeDir` directories in both test files.
+  Core files: `bin/rig.mjs`, `tests/docsIndexCollectionsAndDescriptions.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
   Verification: `npm test`.
 
-- **Re-merge `.claude/settings.json` hook manifests during `rig update --repo` in self-contained Claude repositories:**
-  In `bin/rig.mjs`, `updateRepo` copies newly added hook scripts (such as `hooks/guard-secret-exposure.mjs`) into `.claude/hooks/` for `--self-contained` Claude repositories, but does not invoke `mergeClaudeSettings` against `.claude/settings.json` (nor flag missing hook entries in `checkRepoPendingUpdates`).
-  Update `checkRepoPendingUpdates` and `updateRepo` in `bin/rig.mjs` to non-destructively merge `templates/claude/settings.worktree.json` or `templates/claude/settings.minimal.json` into `.claude/settings.json` so existing self-contained Claude repositories receive newly added `PreToolUse` matchers on `rig update --repo`.
-  Core files: `bin/rig.mjs`, `templates/claude/settings.worktree.json`, `templates/claude/settings.minimal.json`.
-  Verification: `npm test`.
-
-- **Unify wrapper-flag skipping (`sudo -u`, `env -i`, `command -p`) in `hooks/lib/shell-parser.mjs` (`stripWrappers`):**
-  `stripWrappers` in `hooks/lib/shell-parser.mjs` strips bare wrapper binaries (`sudo`, `env`, `nohup`, `time`, `command`, `exec`) and `VAR=val` assignments, but stops when a wrapper carries flags (such as `sudo -u root`, `env -i`, or `command -p`).
-  Extend `stripWrappers` in `hooks/lib/shell-parser.mjs` to skip known wrapper flags and option arguments so all shell `PreToolUse` guards unwrap flagged wrapper invocations consistently.
-  Core files: `hooks/lib/shell-parser.mjs`, `hooks/guard-secret-exposure.mjs`, `hooks/guard-remote-mutation.mjs`, `hooks/guard-symlinked-node-modules.mjs`.
+- **Avoid reporting unchanged hydrated Markdown files in `updateRepo`'s `copied` array:**
+  In `bin/rig.mjs`, `updateRepo` calls `copyOrHydrateDir` and `writeHydratedFile`, which unconditionally push hydrated `.md` files (`skills/`, `agents/`, `rules/`) into `copied` even when the destination file is already byte-for-byte identical on disk (unlike `copyFileSafe`, which pushes unchanged files to `skipped`).
+  Compare hydrated output against existing destination contents before writing so direct `updateRepo()` calls on already up-to-date self-contained repositories classify unchanged files under `skipped` rather than `copied`.
+  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`.
   Verification: `npm test`.
 
 ## Gated on an in-flight milestone

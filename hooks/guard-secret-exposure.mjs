@@ -11,12 +11,11 @@ import { readHookInput, emitDecision, existingAncestor, isDirectoryInRiggedRepo 
 import { loadDenyPolicy, evaluatePath, isSearchGlobDenied } from './lib/deny-policy.mjs';
 import {
   stripHeredocs, tokenize, stripWrappers, parseCdSegment,
-  parseNestedCommand, extractSubshells, splitCommandLists, hasStdoutRedirect, ASSIGN_RE,
+  parseNestedCommand, extractSubshells, splitCommandLists, hasStdoutRedirect,
 } from './lib/shell-parser.mjs';
 
 const SEARCH_TOOLS = new Set(['grep_search', 'Grep']);
 const FILE_PRINT_BINS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat']);
-const ENV_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-a', '--argv0']);
 const SOPS_VALUE_FLAGS = new Set([
   '--output', '--output-type', '--input-type', '--config', '--kms', '--pgp',
   '--age', '--gcp-kms', '--azure-kv', '--hc-vault-transit', '--user', '--filename',
@@ -71,28 +70,6 @@ function evaluateSearchTool(policy, searchPath, searchGlobs, { cwd }) {
     }
   }
   return { decision: 'allow', reason: null };
-}
-
-function unwrapEnvCommand({ bin, rest, wrappers }) {
-  if (!Array.isArray(wrappers) || !wrappers.includes('env')) {
-    return { bin, rest, isBareEnvDump: false };
-  }
-  const afterEnv = bin ? [bin, ...rest] : [];
-  let i = 0;
-  let sawHelpOrVersion = false;
-  while (i < afterEnv.length) {
-    const tok = afterEnv[i];
-    if (tok === '--') { i++; break; }
-    if (tok === '--help' || tok === '--version') { sawHelpOrVersion = true; i++; continue; }
-    if (tok.startsWith('--unset=') || tok.startsWith('--chdir=') || tok.startsWith('--split-string=') || tok.startsWith('--argv0=')) { i++; continue; }
-    if (ENV_VALUE_FLAGS.has(tok)) { i += 2; continue; }
-    if (tok.startsWith('-') && tok !== '-') { i++; continue; }
-    if (ASSIGN_RE.test(tok)) { i++; continue; }
-    break;
-  }
-  if (i >= afterEnv.length) return { bin: null, rest: [], isBareEnvDump: !sawHelpOrVersion };
-  const inner = stripWrappers(afterEnv.slice(i));
-  return { bin: inner.bin, rest: inner.rest, isBareEnvDump: false };
 }
 
 function checkShellFileRead(bin, rest, policy, cwd) {
@@ -202,7 +179,8 @@ export function evaluateCommand(command, cwd = process.cwd(), options = {}, _dep
         if (subRes.decision === 'deny') return subRes;
       }
       const tokens = tokenize(stageRaw);
-      const { bin, rest, isBareEnvDump } = unwrapEnvCommand(stripWrappers(tokens));
+      const { bin, rest, wrappers } = stripWrappers(tokens);
+      const isBareEnvDump = !bin && wrappers.at(-1) === 'env' && !tokens.includes('--help') && !tokens.includes('--version');
       const nested = parseNestedCommand(bin ? [bin, ...rest] : tokens);
       if (nested) {
         const nestedRes = evaluateCommand(nested, activeCwd, options, _depth + 1, { initialCwd, policyCache });

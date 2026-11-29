@@ -46,12 +46,55 @@ test('stripWrappers strips env assignments and wrapper binaries', () => {
   assert.deepEqual(res.wrappers, ['sudo', 'env', 'nohup']);
 });
 
+test('stripWrappers skips wrapper flags, option arguments, end-of-options --, and preserves bare wrappers', () => {
+  assert.deepEqual(
+    stripWrappers(tokenize('sudo -u root -E -n cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: [], wrappers: ['sudo'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('sudo -Eu root --user=admin -- /usr/bin/cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: [], wrappers: ['sudo'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('env -i -u FOO -C /tmp --unset=BAR BAZ=1 cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: ['BAZ=1'], wrappers: ['env'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('command -p cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: [], wrappers: ['command'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('exec -c -l -a custom-cat cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: [], wrappers: ['exec'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('time -p -o /tmp/t.log cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: [], wrappers: ['time'] },
+  );
+  assert.deepEqual(
+    stripWrappers(tokenize('FOO=1 sudo -u root env -i -u SECRET BAR=2 command -p nohup -- /usr/bin/cat .env')),
+    { bin: 'cat', rest: ['.env'], envAssignments: ['FOO=1', 'BAR=2'], wrappers: ['sudo', 'env', 'command', 'nohup'] },
+  );
+
+  // Bare wrapper edge cases (especially `env` dumps) and `command -v` lookups
+  assert.deepEqual(stripWrappers(['env']), { bin: null, rest: [], envAssignments: [], wrappers: ['env'] });
+  assert.deepEqual(stripWrappers(['env', '-i']), { bin: null, rest: [], envAssignments: [], wrappers: ['env'] });
+  assert.deepEqual(stripWrappers(['env', '-0']), { bin: null, rest: [], envAssignments: [], wrappers: ['env'] });
+  assert.deepEqual(stripWrappers(['env', '-u', 'FOO']), { bin: null, rest: [], envAssignments: [], wrappers: ['env'] });
+  assert.deepEqual(stripWrappers(['sudo', '-u', 'root', 'env', '-i']), { bin: null, rest: [], envAssignments: [], wrappers: ['sudo', 'env'] });
+  assert.deepEqual(stripWrappers(['command', '-v', 'ssh']), { bin: 'command', rest: ['-v', 'ssh'], envAssignments: [], wrappers: [] });
+  assert.deepEqual(stripWrappers(['command', '-pV', 'env']), { bin: 'command', rest: ['-pV', 'env'], envAssignments: [], wrappers: [] });
+});
+
 test('parseCdSegment and parseNestedCommand handle wrappers and shell -c variants', () => {
   assert.equal(parseCdSegment('cd -P .worktrees/feat-1'), '.worktrees/feat-1');
+  assert.equal(parseCdSegment('sudo -u root cd .worktrees/feat-1'), '.worktrees/feat-1');
   assert.equal(parseCdSegment('cd -- -weird'), '-weird');
   assert.equal(parseCdSegment('echo hi'), null);
 
   assert.equal(parseNestedCommand('sudo bash -lc "sops -d a.yaml"'), 'sops -d a.yaml');
+  assert.equal(parseNestedCommand('sudo -u root env -i bash -c "cat .env"'), 'cat .env');
+  assert.equal(parseNestedCommand('command -p sh -c "git push"'), 'git push');
   assert.equal(parseNestedCommand('sh -c "git push"'), 'git push');
   assert.equal(parseNestedCommand('eval "cat .env"'), 'cat .env');
   assert.equal(parseNestedCommand('bash script.sh'), null);

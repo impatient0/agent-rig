@@ -14,7 +14,6 @@ import { readHookInput, emitDecision, isDirectoryInRiggedRepo } from './lib/hook
 import { getAllowedHosts, normalizeHost } from './lib/remote-allowlist.mjs';
 import {
   stripHeredocs,
-  maskQuotes,
   tokenize,
   stripWrappers,
   parseCdSegment,
@@ -704,23 +703,57 @@ function checkIacRemote(tokens, activeCwd) {
   return `accesses remote storage via \`rclone ${sub}\``;
 }
 
-const SEG_START = `(?:^|[;&|]+|\\$\\(|\\b(?:sudo|env|nohup|time|command|exec)\\s+)+\\s*`;
-const atSegStart = (body) => new RegExp(`${SEG_START}${body}`, 'm');
+const GH_MUTABLE_TOPICS = new Set([
+  'pr', 'issue', 'release', 'repo', 'run', 'workflow', 'api', 'gist', 'label', 'secret', 'variable',
+]);
+const GH_READONLY_VERBS = new Set([
+  'view', 'list', 'status', 'diff', 'checks', 'watch', 'search', 'clone',
+]);
 
-const RULES = [
-  {
-    re: atSegStart(String.raw`crontab\s+-(?!l\b)[A-Za-z]*[erir]`),
-    reason: 'modifies or removes the user crontab',
-  },
-  {
-    re: atSegStart(String.raw`crontab\s+(?!-)\S`),
-    reason: 'installs a new crontab from a file',
-  },
-  {
-    re: atSegStart(String.raw`gh\s+(?!-\S+\s)*(?:pr|issue|release|repo|run|workflow|api|gist|label|secret|variable)\b(?!\s+(?:view|list|status|diff|checks|watch|search|clone)\b)`),
-    reason: 'mutates GitHub state via `gh`',
-  },
-];
+function checkCrontabOrGh(tokens) {
+  const { bin, rest } = stripWrappers(tokens);
+  if (bin === 'crontab') {
+    let hasEditFlag = false;
+    let hasFile = false;
+    for (let i = 0; i < rest.length; i++) {
+      const tok = rest[i];
+      if (tok === '--') {
+        if (i + 1 < rest.length) hasFile = true;
+        break;
+      }
+      if (tok === '-u' && i + 1 < rest.length) {
+        i++;
+        continue;
+      }
+      if (tok.startsWith('-') && tok !== '-') {
+        if (!tok.startsWith('--') && /[eri]/.test(tok.slice(1)) && !tok.slice(1).includes('l')) {
+          hasEditFlag = true;
+        }
+        continue;
+      }
+      hasFile = true;
+    }
+    if (hasEditFlag) return 'modifies or removes the user crontab';
+    if (hasFile) return 'installs a new crontab from a file';
+    return null;
+  }
+  if (bin === 'gh') {
+    if (rest.includes('--help') || rest.includes('-h')) return null;
+    const pos = [];
+    for (let i = 0; i < rest.length; i++) {
+      const tok = rest[i];
+      if (tok === '--') { pos.push(...rest.slice(i + 1)); break; }
+      if ((tok === '-R' || tok === '--repo') && i + 1 < rest.length) { i++; continue; }
+      if (tok.startsWith('-')) continue;
+      pos.push(tok);
+    }
+    const [topic, verb] = pos;
+    if (topic && GH_MUTABLE_TOPICS.has(topic) && (!verb || !GH_READONLY_VERBS.has(verb))) {
+      return 'mutates GitHub state via `gh`';
+    }
+  }
+  return null;
+}
 
 export function evaluateCommand(command, cwd = process.cwd(), options = {}, _depth = 0, _state = null) {
   if (typeof command !== 'string' || !command.trim() || _depth > 10) {
@@ -815,11 +848,9 @@ export function evaluateCommand(command, cwd = process.cwd(), options = {}, _dep
           matchedAllowlistedRemote = true;
         }
 
-        const scrubbed = maskQuotes(seg);
-        for (const { re, reason } of RULES) {
-          if (re.test(scrubbed)) {
-            return { decision: 'ask', explicitAllow: false, reason };
-          }
+        const ruleReason = checkCrontabOrGh(tokens);
+        if (ruleReason) {
+          return { decision: 'ask', explicitAllow: false, reason: ruleReason };
         }
 
         if (!segAllowlisted) {

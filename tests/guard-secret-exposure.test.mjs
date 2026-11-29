@@ -144,6 +144,12 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
     for (const cmd of [
       'cat .env',
       'cat -n .env',
+      'sudo -u root cat .env',
+      'env -i cat .env',
+      'env -u HOME cat ~/.ssh/id_ed25519',
+      'command -p head -n 20 ~/.ssh/id_ed25519',
+      'exec -a mycat tail -n 5 certs/app.pem',
+      'time -p sudo -E env -i FOO=1 cat .env',
       'head -n 20 ~/.ssh/id_ed25519',
       'tail -n 5 certs/app.pem',
       'less ~/.aws/credentials',
@@ -151,6 +157,7 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
       'bat --style=plain .env.local',
       'cat <.env',
       'bash -c "cat ~/.npmrc"',
+      'sudo -u root bash -c "cat .env"',
       'echo "$(cat .env)"',
     ]) {
       assert.equal(evaluateCommand(cmd, wt, opts).decision, 'deny', `expected deny for: ${cmd}`);
@@ -161,6 +168,8 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
     // 2. Bare `sops` decrypt to terminal stdout
     for (const cmd of [
       'sops -d secrets.sops.yaml',
+      'sudo -u root sops -d secrets.sops.yaml',
+      'env -i sops -d secrets.sops.yaml',
       'sops --decrypt secrets.sops.yaml',
       'sops -sd secrets.sops.yaml',
       'sops decrypt secrets.sops.yaml',
@@ -183,10 +192,10 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
     }
 
     // 3. Bare environment dumps (`env`, `printenv` with 0 vars, `export -p`)
-    for (const cmd of ['env', 'env -0', 'FOO=1 env', 'printenv', 'export -p', 'export']) {
+    for (const cmd of ['env', 'env -0', 'env -i', 'env -', 'env -u FOO', 'sudo -u root env -i', 'FOO=1 env', 'printenv', 'export -p', 'export']) {
       assert.equal(evaluateCommand(cmd, wt, opts).decision, 'deny', `expected deny for env dump: ${cmd}`);
     }
-    for (const cmd of ['env NODE_ENV=test npm test', 'env --help', 'printenv PATH', 'printenv --version', 'export FOO=bar']) {
+    for (const cmd of ['env NODE_ENV=test npm test', 'env -i NODE_ENV=test npm test', 'env --help', 'sudo -u root env --help', 'command -v env', 'printenv PATH', 'printenv --version', 'export FOO=bar']) {
       assert.equal(evaluateCommand(cmd, wt, opts).decision, 'allow', `expected allow for env cmd: ${cmd}`);
     }
   } finally {

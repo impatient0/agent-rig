@@ -88,3 +88,17 @@ test('allows package manager commands in unrigged repositories even with symlink
     cleanup();
   }
 });
+
+test('catches package manager installs through flagged and chained wrappers', () => {
+  const { base, wt, cleanup } = makeWorktreeWithSymlink({ rigged: true });
+  try {
+    assert.ok(checkCommand('sudo -u root npm install', wt));
+    assert.ok(checkCommand('env -i NODE_ENV=prod pnpm add zod', wt));
+    assert.ok(checkCommand('command -p yarn install', wt));
+    assert.ok(checkCommand('sudo -u root bash -c "npm ci"', wt));
+    assert.ok(checkCommand('sudo -u root cd .worktrees/slice-1 && env -u FOO npm install', base));
+    assert.equal(checkCommand('sudo -u root npm test', wt), null);
+  } finally {
+    cleanup();
+  }
+});

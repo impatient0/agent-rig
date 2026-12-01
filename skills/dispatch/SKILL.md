@@ -153,6 +153,9 @@ Spawn a fresh **Verifier** subagent in execution tier `verifier` (subagent model
 <!-- RIG:ENDIF -->
 The Verifier must have command execution permissions enabled so it runs `git log`, `git diff`, and the verification command directly in the target worktree.
 Instruct the Verifier strictly in prompt not to edit files, stage changes, or create commits.
+<!-- RIG:IF distribution=rig -->
+On `VERDICT: PASS`, the Cold Verifier runs `rig verify-stamp` directly inside its sandbox (falling back automatically to `${XDG_CACHE_HOME:-~/.cache}/agent-rig/verified/<repo-hash>/<head-sha>.json` when `.git` is mounted read-only), so the Tech Lead never proxy-stamps on the Verifier's behalf.
+<!-- RIG:ENDIF -->
 Do not act as an execution proxy;
 pass the Verifier **only**:
 1. The grounded task brief from Step 2 inline in its invocation prompt (base commit SHA, Core files, acceptance criteria, and verification command).

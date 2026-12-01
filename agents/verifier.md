@@ -72,7 +72,8 @@ Evaluate the diff against each check in order:
 <!-- RIG:IF distribution=rig -->
 ### Recording the Verification Stamp (`VERDICT: PASS` Only)
 
-When—and **only** when—all four mandatory audit checks above pass (`VERDICT: PASS`), run `rig verify-stamp` inside the target worktree before returning your report so `<git-common-dir>/rig/verified/<head-sha>.json` is recorded for the merge gate.
+When—and **only** when—all four mandatory audit checks above pass (`VERDICT: PASS`), run `rig verify-stamp` inside the target worktree before returning your report so the verification stamp is recorded for the merge gate.
+`rig verify-stamp` writes `<git-common-dir>/rig/verified/<head-sha>.json` and automatically falls back to `${XDG_CACHE_HOME:-~/.cache}/agent-rig/verified/<repo-hash>/<head-sha>.json` when `.git` is mounted read-only inside a sandbox, so never bypass the sandbox or delegate stamping back to the caller.
 If any check fails (`VERDICT: FAIL`), do **not** run `rig verify-stamp`.
 Do not modify any repository working-tree files, stage changes, or create commits.
 <!-- RIG:ENDIF -->

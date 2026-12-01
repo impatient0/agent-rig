@@ -28,7 +28,7 @@ in an unrigged repository, use standard git commands instead.
    If a remote tracking branch is configured, fast-forward `main` first (`git -C <root> pull --ff-only`).
 <!-- RIG:IF distribution=rig -->
 4. **Verify Cold Verifier stamp:**
-   Ensure the incoming branch tip (`$BRANCH`) has a Cold Verifier stamp at `<git-common-dir>/rig/verified/<head-sha>.json` recorded by `rig verify-stamp`.
+   Ensure the incoming branch tip (`$BRANCH`) has a Cold Verifier stamp recorded by `rig verify-stamp` at `<git-common-dir>/rig/verified/<head-sha>.json` (or its read-only-`.git` cache fallback under `${XDG_CACHE_HOME:-~/.cache}/agent-rig/verified/`).
    Merges onto `main` or `master` are enforced by `.rig/hooks/pre-merge-commit` and `.rig/hooks/pre-commit`, and `branch.<main|master>.mergeOptions` is set to `--no-ff` so bare `git merge` cannot fast-forward past the gate.
 <!-- RIG:ENDIF -->
 

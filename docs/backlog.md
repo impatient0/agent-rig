@@ -62,12 +62,10 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   how paused Worker contexts are suspended and resumed across interactive Gear 1 interventions when an architectural fork (Stop Trigger #2) is resolved in chat;
   whether deterministic state gates should first land as lightweight `rig` subcommands called by existing harness subagents before building a full headless runner loop.
 
-- **First-class read-only `.git/` sandbox handoff for Worker commits and Cold Verifier `rig verify-stamp`:**
-  Empirical audits of three Antigravity dispatch sessions showed a 100% `EROFS` (`Read-only file system`) failure rate on subagent `.git/` writes:
-  9/9 Workers failed `git commit` inside sandboxed linked worktrees and 15/15 Cold Verifiers failed `rig verify-stamp` (which writes `<git-common-dir>/rig/verified/<sha>.json` in `bin/rig.mjs`), forcing the Tech Lead to proxy-commit Worker diffs (risking accidental `git add -A` staging of build/cache artifacts like `__pycache__/*.pyc`) and proxy-run `rig verify-stamp` after `VERDICT: PASS`.
+- **First-class read-only `.git/` sandbox handoff for Worker commits:**
+  Empirical audits of three Antigravity dispatch sessions showed a 100% `EROFS` (`Read-only file system`) failure rate on Worker `.git/` writes (9/9 Workers failed `git commit` inside sandboxed linked worktrees), forcing the Tech Lead to proxy-commit Worker diffs and risking accidental `git add -A` staging of build/cache artifacts like `__pycache__/*.pyc` (Cold Verifier `rig verify-stamp` is already resolved via automatic XDG cache fallback in `bin/rig.mjs`).
   Key trade-offs and open questions:
-  whether Antigravity-hydrated [`agents/worker.md`](../agents/worker.md), [`agents/verifier.md`](../agents/verifier.md), and [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md) should formalize a proxy handoff contract (Worker returns exact staged file list + Conventional Commit message with `Unmandated-call:` trailers while forbidding blind `git add -A` in Tech Lead proxy commits; Verifier returns `VERDICT: PASS` with verified `<head-sha>` for Tech Lead stamping);
-  or whether `rig verify-stamp` in `bin/rig.mjs` should also support a writable fallback stamp location outside `.git/` so the Cold Verifier can record stamps directly without compromising `Executor != Verifier` tamper resistance.
+  whether Antigravity-hydrated [`agents/worker.md`](../agents/worker.md) and [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md) should formalize a proxy-commit handoff contract where the Worker returns the exact file list plus Conventional Commit message with `Unmandated-call:` trailers while forbidding blind `git add -A` in Tech Lead proxy commits.
 
 ## Waiting on an external trigger
 <!-- Blocked on an upstream release, real-world usage data, or a measured bottleneck; must state the trigger metric or event. -->

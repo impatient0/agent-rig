@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, chmodSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runPreCommitHook, verifyStamp, initRepo, attachRepo, ejectRepo } from '../bin/rig.mjs';
+import { runPreCommitHook, verifyStamp, fallbackVerifyStampPath, initRepo, attachRepo, ejectRepo } from '../bin/rig.mjs';
 
 const PRE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-commit');
 const PRE_MERGE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-merge-commit');
@@ -537,5 +537,65 @@ test('ejectRepo unsets branch.main.mergeOptions when --no-ff while preserving cu
     assert.equal(git(root, 'config', '--get', 'branch.master.mergeOptions').stdout.trim(), '--ff-only');
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyStamp falls back to XDG cache when .git/rig is read-only and runPreCommitHook accepts the fallback stamp', () => {
+  const { root, wt, git, cleanup } = makeRiggedRepo();
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-stamp-fallback-home-'));
+  const emptyHome = mkdtempSync(path.join(tmpdir(), 'rig-stamp-empty-home-'));
+  const rigGitDir = path.join(root, '.git', 'rig');
+  try {
+    writeFileSync(path.join(wt, 'feature.txt'), 'cache fallback test\n');
+    git(wt, 'add', 'feature.txt');
+    assert.equal(git(wt, 'commit', '-m', 'feat: test fallback stamp').status, 0);
+    const sha = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+    const commonDir = git(wt, 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.trim();
+
+    // Simulate a read-only .git/rig directory (EACCES mirrors sandbox EROFS fallback branch)
+    mkdirSync(rigGitDir, { recursive: true });
+    chmodSync(rigGitDir, 0o555);
+
+    const res = verifyStamp(wt, { homeDir: fakeHome });
+    const expectedFallback = fallbackVerifyStampPath(commonDir, sha, { homeDir: fakeHome });
+    assert.equal(res.fallback, true);
+    assert.equal(res.stampPath, expectedFallback);
+    assert.ok(existsSync(expectedFallback), 'Fallback cache stamp file should exist');
+    assert.ok(!existsSync(path.join(commonDir, 'rig', 'verified', `${sha}.json`)), 'Primary .git stamp should not exist');
+
+    const parsed = JSON.parse(readFileSync(expectedFallback, 'utf8'));
+    assert.equal(parsed.sha, sha);
+    assert.equal(parsed.branch, 'feature/feat-1');
+
+    // Restore .git/rig writability so git merge can update .git/MERGE_HEAD in the root checkout
+    chmodSync(rigGitDir, 0o755);
+
+    const mergeNoCommit = git(root, 'merge', '--no-commit', '--no-ff', 'feature/feat-1');
+    assert.equal(mergeNoCommit.status, 0, mergeNoCommit.stderr);
+
+    // Without the fallback stamp (emptyHome), pre-commit blocks the merge
+    const blocked = runPreCommitHook(root, { homeDir: emptyHome });
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /Missing verification stamp:/);
+
+    // With the fallback stamp (fakeHome), pre-commit accepts the merge
+    const allowed = runPreCommitHook(root, { homeDir: fakeHome });
+    assert.equal(allowed.status, 0, allowed.stderr);
+
+    git(root, 'merge', '--abort');
+
+    // When .git is writable again, verifyStamp writes to primary path with fallback: false
+    const primaryRes = verifyStamp(wt, { homeDir: fakeHome });
+    assert.equal(primaryRes.fallback, false);
+    assert.equal(primaryRes.stampPath, path.join(commonDir, 'rig', 'verified', `${sha}.json`));
+  } finally {
+    try {
+      chmodSync(rigGitDir, 0o755);
+    } catch {
+      // ignore
+    }
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(emptyHome, { recursive: true, force: true });
+    cleanup();
   }
 });

@@ -36,6 +36,7 @@ import {
   chmodSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -3967,7 +3968,7 @@ export function runReflowDocs(targetDir = process.cwd(), { check = false } = {})
   return spawnSync(process.execPath, args, { encoding: 'utf8' });
 }
 
-export function runPreCommitHook(targetDir = process.cwd()) {
+export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir() } = {}) {
   const dir = path.resolve(targetDir);
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
 
@@ -4151,14 +4152,14 @@ export function runPreCommitHook(targetDir = process.cwd()) {
         };
       }
       for (const sha of mergeHeads) {
-        const stampPath = path.join(commonDir, 'rig', 'verified', `${sha}.json`);
-        if (!existsSync(stampPath)) {
+        const candidatePaths = verifyStampPaths(commonDir, sha, { homeDir });
+        if (!candidatePaths.some((p) => existsSync(p))) {
           return {
             status: 1,
             stdout: '',
             stderr:
               `pre-commit: refusing merge onto '${branch}' because incoming commit ${sha} has not been stamped by the Cold Verifier.\n` +
-              `Missing verification stamp: ${stampPath}\n` +
+              `Missing verification stamp: ${candidatePaths[0]} (or fallback ${candidatePaths[1]})\n` +
               `Spawn the Cold Verifier subagent (agents/verifier.md) on the target worktree so it runs 'rig verify-stamp' after passing all checks before merging to '${branch}'.\n`,
           };
         }
@@ -4252,6 +4253,36 @@ export function runPreCommitHook(targetDir = process.cwd()) {
   return { status: 0, stdout: '', stderr: '' };
 }
 
+export function fallbackVerifyStampPath(commonDir, sha, { homeDir = homedir() } = {}) {
+  const absCommonDir = path.resolve(commonDir);
+  let canonicalCommonDir = absCommonDir;
+  try {
+    if (existsSync(absCommonDir)) {
+      canonicalCommonDir = realpathSync(absCommonDir);
+    }
+  } catch {
+    // Fall back to resolved path when realpath is unavailable.
+  }
+  const repoHash = createHash('sha256').update(canonicalCommonDir).digest('hex').slice(0, 16);
+  const systemHome = homedir();
+  const hasExplicitHome = typeof homeDir === 'string' && homeDir.length > 0;
+  const effectiveHome = hasExplicitHome ? homeDir : systemHome;
+  const useXdg =
+    Boolean(process.env.XDG_CACHE_HOME) &&
+    (!hasExplicitHome || path.resolve(homeDir) === path.resolve(systemHome));
+  const cacheRoot = useXdg
+    ? path.resolve(process.env.XDG_CACHE_HOME)
+    : path.join(effectiveHome, '.cache');
+  return path.join(cacheRoot, 'agent-rig', 'verified', repoHash, `${sha}.json`);
+}
+
+export function verifyStampPaths(commonDir, sha, { homeDir = homedir() } = {}) {
+  return [
+    path.join(commonDir, 'rig', 'verified', `${sha}.json`),
+    fallbackVerifyStampPath(commonDir, sha, { homeDir }),
+  ];
+}
+
 export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir = homedir(), rigRoot = RIG_ROOT } = {}) {
   const dir = path.resolve(targetDir || process.cwd());
   if (!existsSync(dir) || gitOut(dir, ['rev-parse', '--is-inside-work-tree']) !== 'true') {
@@ -4320,12 +4351,30 @@ export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir
     verifierModel,
   };
 
-  const stampPath = path.join(commonDir, 'rig', 'verified', `${sha}.json`);
-  mkdirSync(path.dirname(stampPath), { recursive: true });
-  writeFileSync(stampPath, JSON.stringify(stamp, null, 2) + '\n', 'utf8');
+  const [primaryStampPath, fallbackStampPath] = verifyStampPaths(commonDir, sha, { homeDir });
+  const payload = JSON.stringify(stamp, null, 2) + '\n';
+  let stampPath = primaryStampPath;
+  let fallback = false;
+
+  try {
+    mkdirSync(path.dirname(primaryStampPath), { recursive: true });
+    writeFileSync(primaryStampPath, payload, 'utf8');
+  } catch (err) {
+    // Sandboxed subagents (e.g., Antigravity's bwrap/nsjail sandbox) mount .git read-only (EROFS)
+    // while keeping ~/.cache writable; fall back to XDG cache so the Cold Verifier can stamp directly.
+    if (err && (err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM')) {
+      stampPath = fallbackStampPath;
+      fallback = true;
+      mkdirSync(path.dirname(fallbackStampPath), { recursive: true });
+      writeFileSync(fallbackStampPath, payload, 'utf8');
+    } else {
+      throw err;
+    }
+  }
 
   return {
     stampPath,
+    fallback,
     ...stamp,
   };
 }

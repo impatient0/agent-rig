@@ -63,3 +63,25 @@ test('agents/verifier.md defines ## Required Output Format as canonical referenc
   assert.match(content, /^## Required Output Format$/m);
   assert.match(content, /```markdown\n## Verification Report[\s\S]+?\n```/);
 });
+
+test('verification hygiene rules enforce zero-delta fast-path, delta scoping, and scratch-log isolation', () => {
+  const mergeSkill = readFileSync(path.join(REPO_ROOT, 'skills/merge-to-main/SKILL.md'), 'utf8');
+  assert.match(mergeSkill, /merge-base --is-ancestor/);
+  assert.match(mergeSkill, /diff --quiet/);
+  assert.match(mergeSkill, /scratch log/i);
+
+  const verifier = readFileSync(path.join(REPO_ROOT, 'agents/verifier.md'), 'utf8');
+  assert.match(verifier, /<verify-base>/);
+  assert.match(verifier, /path-scoped verification gates/i);
+
+  const agentsRules = readFileSync(path.join(REPO_ROOT, 'rules/AGENTS.md'), 'utf8');
+  assert.match(agentsRules, /### Verification Hygiene & Delta Scoping/);
+  assert.match(agentsRules, /byte-for-byte identical/);
+  assert.match(agentsRules, /scratch log/i);
+  assert.match(agentsRules, /does \*\*not\*\* apply to isolated `worker` or `verifier` subagents/);
+  assert.match(agentsRules, /proactively define and maintain path-scoped verification gates/i);
+
+  const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
+  assert.match(wrapUp, /Skip re-running the project's code test suite/i);
+  assert.match(wrapUp, /path-scoped verification gates/i);
+});

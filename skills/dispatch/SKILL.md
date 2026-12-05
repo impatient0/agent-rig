@@ -86,6 +86,7 @@ Record the following fields:
   Workers report any out-of-scope discoveries under `Discovered Follow-Ups (Out of Scope)` (`<file>:<line> — <observation>`), and only the Tech Lead updates [`docs/backlog.md`](../../docs/backlog.md) directly on `main` after a wave is merged.
 - **Verification command:**
   Exact test and linter command the Worker must pass.
+  When the repository defines path-scoped verification gates for distinct subsystems (for example, frontend vs. backend) and the slice stays strictly inside one subsystem without touching shared contracts or build roots, specify that scoped gate rather than an unrelated full-stack suite.
 - **The 5 Stop Triggers** (governed by [`agents/worker.md`](../../agents/worker.md)).
 
 ---

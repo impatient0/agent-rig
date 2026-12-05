@@ -48,6 +48,7 @@ Inspect each file under `docs/` (especially ADRs under `docs/adr/`) and `# Proje
    - **`AGENTS.md` (`# Project Context`):**
      owns operational facts (build/test commands, environment caveats, concise guardrails) and links *inward* to `docs/adr/`;
      if `AGENTS.md` accumulates architectural specifications missing from `docs/adr/`, promote the full specification into the governing ADR and leave a concise guardrail plus link in `AGENTS.md`.
+     If a multi-stack repository (such as backend + frontend or multi-package workspace) still lists only a monolithic test command in `AGENTS.md`, proactively split it into path-scoped subsystem gates alongside the full gate.
    - **`README.md` (human overview):**
      summarizes capabilities and layout and links *inward* to `docs/adr/` and `AGENTS.md`.
 <!-- RIG:IF distribution=rig -->

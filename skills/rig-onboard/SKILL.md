@@ -69,6 +69,7 @@ Follow the "Demarcated Per-Project `AGENTS.md`" section of the `agent-rig` READM
    port project facts into the `# Project Context` section below these blocks.
 2. **Keep only what a cold session cannot infer quickly:**
    purpose and stack, exact build/test/verification commands, non-obvious domain invariants and footguns, and infrastructure safety rules.
+   For multi-stack repositories (such as backend + frontend or independent workspace packages), proactively split the verification gate into path-scoped subsystem gates alongside the full gate (naming which shared contracts or build roots require the full gate) rather than copying a single monolithic command.
 3. **Drop what universal rules already say:**
    generic principles, debugging protocols, commit discipline, doc hygiene, definition of done, and harness-specific instructions (Plan Mode, a specific harness's task list).
 4. **Delete the legacy file** and replace every reference found in Step 1 with `AGENTS.md`, including HTML mockups and code comments.

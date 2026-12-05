@@ -4,7 +4,8 @@ description: >-
   Use in an agent-rig repository when the user invokes /merge-to-main, asks to
   "merge to main", "merge branch", "land worktree", or finalize a verified
   slice. Merges a worktree branch into main from the attached root checkout,
-  verifies the uncommitted merge with the full test suite, commits, and removes
+  verifies the uncommitted merge when main has diverged (skipping redundant
+  re-runs on zero-delta merges of already-stamped tips), commits, and removes
   the worktree.
 ---
 
@@ -53,12 +54,19 @@ in an unrigged repository, use standard git commands instead.
 <!-- RIG:IF distribution=rig -->
    Resolving conflicts in the worktree creates a new `HEAD` SHA that invalidates any prior stamp, so the fresh Cold Verifier pass must run `rig verify-stamp` on the new `HEAD` before re-attempting the merge.
 <!-- RIG:ENDIF -->
-3. **Verification gate:**
+3. **Verification gate (Ancestor Fast-Path vs. True 3-Way Merge):**
+   - **Zero-delta fast-path (skip redundant re-verification):**
+     Before or right after staging the uncommitted merge, check whether `main` is already an ancestor of `$BRANCH` (`git -C <root> merge-base --is-ancestor HEAD "$BRANCH"`) and confirm zero tree delta against the Cold-Verifier-stamped tip (`git -C <root> diff --quiet "$BRANCH"`).
+     When both hold, the uncommitted merge tree is byte-for-byte identical to the Cold-Verifier-stamped `$BRANCH` tip — **skip re-running the test suite** and proceed directly to Step 3 (`git commit`). *(Keep `--no-ff` so the merge commit and Cold Verifier hook audit trail are preserved).*
+   - **True 3-way merge (`main` diverged while `$BRANCH` was in flight):**
 <!-- RIG:IF distribution=rig -->
-   Once git merges cleanly without conflicts, run the project's full test and documentation verification suite in `<root>` (`npm test`, `rig check-docs`, `rig reflow-docs --check`) on the uncommitted merge state.
+     When `main` has advanced past the branch base, verify the uncommitted merge state in `<root>` using the repository's verification suite (`npm test`, `rig check-docs`, `rig reflow-docs --check`, or the path-scoped gates covering all subsystems touched by the combined merge diff).
 <!-- RIG:ELSE -->
-   Once git merges cleanly without conflicts, run the project's full test and documentation verification suite in `<root>` (`npm test`, `node scripts/check-doc-links.mjs`, `node scripts/reflow-docs.mjs --check`) on the uncommitted merge state.
+     When `main` has advanced past the branch base, verify the uncommitted merge state in `<root>` using the repository's verification suite (`npm test`, `node scripts/check-doc-links.mjs`, `node scripts/reflow-docs.mjs --check`, or the path-scoped gates covering all subsystems touched by the combined merge diff).
 <!-- RIG:ENDIF -->
+   - **Context hygiene (true 3-way merges):**
+     Never ingest raw verbose test output into the main `architect` session;
+     either delegate the merge-state check to a `verifier` / `utility` subagent or redirect stdout/stderr to a scratch log and inspect only the exit status (plus a bounded failure tail on non-zero exit).
 
 ---
 
@@ -103,11 +111,12 @@ Merging intermediate branches individually is unnecessary because the tip branch
    ```bash
    git -C <root> merge --no-commit --no-ff "$TIP_BRANCH"
    ```
-3. **Verify the merged stack:**
+3. **Verify the merged stack (Ancestor Fast-Path vs. True 3-Way Merge):**
+   If `main` is already an ancestor of `$TIP_BRANCH` (`git -C <root> merge-base --is-ancestor HEAD "$TIP_BRANCH"`) and `git -C <root> diff --quiet "$TIP_BRANCH"` holds, the staged tree is byte-for-byte identical to the Cold-Verifier-stamped `$TIP_BRANCH` tip — skip re-running tests and proceed directly to committing and cleaning up the stack.
 <!-- RIG:IF distribution=rig -->
-   Run the project's full test and documentation verification suite in `<root>` (`npm test`, `rig check-docs`, `rig reflow-docs --check`) on the uncommitted merge state.
+   Otherwise (`main` diverged), run the repository's verification suite in `<root>` (`npm test`, `rig check-docs`, `rig reflow-docs --check`, or the path-scoped gates covering all touched subsystems) via a subagent or with stdout/stderr redirected to a scratch log so raw test traces never enter the main `architect` context.
 <!-- RIG:ELSE -->
-   Run the project's full test and documentation verification suite in `<root>` (`npm test`, `node scripts/check-doc-links.mjs`, `node scripts/reflow-docs.mjs --check`) on the uncommitted merge state.
+   Otherwise (`main` diverged), run the repository's verification suite in `<root>` (`npm test`, `node scripts/check-doc-links.mjs`, `node scripts/reflow-docs.mjs --check`, or the path-scoped gates covering all touched subsystems) via a subagent or with stdout/stderr redirected to a scratch log so raw test traces never enter the main `architect` context.
 <!-- RIG:ENDIF -->
 4. **Commit and remove all stack worktrees and branches:**
    Commit the verified merge and clean up all constituent worktrees and branches across the stack in a single compound command:
@@ -132,7 +141,7 @@ Return a merge completion report using this exact structure:
 - **Merged Branch:** `<type>/<slug>` (or `<tip-branch>` for linear stacks)
 - **Target Branch:** `main`
 - **Merge Commit SHA:** `<sha>`
-- **Verification Gate:** PASS | FAIL
+- **Verification Gate:** PASS | PASS (zero-delta fast-path; stamped tip `<sha>`) | FAIL
 
 ### Stack Branches Landed
 - `<type>/<slug>` (or list of all constituent branches landed in linear stack)

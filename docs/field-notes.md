@@ -26,7 +26,7 @@ When the same agent context writes a 300-line diff and then "reviews" its own di
 Self-reviews in the executor's context routinely missed subtle spec drift and omitted `Unmandated-call:` trailers.
 
 **Fix in [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md):**
-Both Antigravity (`Workspace: "share"` + `research` subagent) and Claude Code (`isolation: "worktree"` + `Explore` subagent) support isolated subagents.
+Both Antigravity (`Workspace: "share"` + dedicated [`agents/worker.md`](../agents/worker.md) and [`agents/verifier.md`](../agents/verifier.md) subagents) and Claude Code (`isolation: "worktree"` + dedicated [`agents/worker.md`](../agents/worker.md) and [`agents/verifier.md`](../agents/verifier.md) subagents) support isolated execution and cold verification contexts.
 `dispatch` enforces **Executor != Verifier**:
 a fresh Verifier subagent receives *only* the grounded task brief and commit range, running verification commands directly in the worktree without editing files or receiving the Worker's reasoning.
 
@@ -201,7 +201,7 @@ Real-session evaluation revealed three decisive failures:
    Maintaining custom CLI flag tables and deep pipeline AST heuristics duplicated capabilities that belong in OS kernel sandboxes (`bwrap`, devcontainers, Landlock/Seatbelt) and native harness permission lists.
 
 **Fix in [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md):**
-`hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~255 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.
+`hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~235 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.
 
 ---
 

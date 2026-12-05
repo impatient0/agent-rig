@@ -4,7 +4,7 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 
 # Backlog (`agent-rig`)
 
-<!-- last-doc-audit: 2026-11-27 commit=69adc01 -->
+<!-- last-doc-audit: 2026-12-06 commit=8d58108 -->
 <!-- Authoring rule: Check docs/adr/ for prior rejections and verify against live code (using a read-only utility research subagent if outside current session context) before inserting any item directly into its actionability tier below. -->
 
 ## Do next
@@ -66,6 +66,12 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   Empirical audits of three Antigravity dispatch sessions showed a 100% `EROFS` (`Read-only file system`) failure rate on Worker `.git/` writes (9/9 Workers failed `git commit` inside sandboxed linked worktrees), forcing the Tech Lead to proxy-commit Worker diffs and risking accidental `git add -A` staging of build/cache artifacts like `__pycache__/*.pyc` (Cold Verifier `rig verify-stamp` is already resolved via automatic XDG cache fallback in `bin/rig.mjs`).
   Key trade-offs and open questions:
   whether Antigravity-hydrated [`agents/worker.md`](../agents/worker.md) and [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md) should formalize a proxy-commit handoff contract where the Worker returns the exact file list plus Conventional Commit message with `Unmandated-call:` trailers while forbidding blind `git add -A` in Tech Lead proxy commits.
+
+- **Reconcile default `rig init` `.rig/` vendoring with ADR 0005 `attached` vs. `self-contained` mode:**
+  [`docs/adr/0005-workflow-only-opinionatedness-and-unified-profiles.md`](adr/0005-workflow-only-opinionatedness-and-unified-profiles.md) (Decision 4) specifies that default `rig init` creates a lightweight `attached` repository committing only `AGENTS.md`, `docs/`, `.rig/hooks/pre-commit`, `.rig/hooks/pre-merge-commit`, `.rig/deny`, and `.rig/rules/`, whereas `rig init --self-contained` vendors `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, `.rig/hooks/*.mjs`, and hydrated harness dot-directories.
+  In live `bin/rig.mjs`, `initRepo` (`lines 3517–3605`) unconditionally vendors `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, and `.rig/hooks/*.mjs` even when `selfContained` is `false`, and `isSelfContainedRepo` (`lines 1709–1720`) returns `true` whenever `.rig/bin/rig.mjs` exists — causing `rig status` (`tests/cli.test.mjs:2449`) to classify default `rig init` repositories as `mode: "self-contained"` while `updateRepo` (`lines 2279–2376`) only refreshes `.rig/rules/` and `.rig/templates/deny.default` when `isSelfContained` is `true`.
+  Key trade-offs and open questions:
+  whether default `rig init` should gate `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, and `.rig/hooks/*.mjs` on `--self-contained` (preserving strict ADR 0005 lightweight `attached` mode while updating `updateRepo` and `isRiggedRepo` to support attached `.rig/rules/` and `--no-worktrees`), or keep `.rig/` runtime vendoring in default `rig init` so git hooks work without a global `rig` install and narrow `isSelfContainedRepo` (plus ADR 0005) to vendored harness dot-directories (`.gemini/`, `.claude/`, `.codex/`, `.cursor/`).
 
 ## Waiting on an external trigger
 <!-- Blocked on an upstream release, real-world usage data, or a measured bottleneck; must state the trigger metric or event. -->

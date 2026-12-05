@@ -78,4 +78,10 @@ test('verification hygiene rules enforce zero-delta fast-path, delta scoping, an
   assert.match(agentsRules, /### Verification Hygiene & Delta Scoping/);
   assert.match(agentsRules, /byte-for-byte identical/);
   assert.match(agentsRules, /scratch log/i);
+  assert.match(agentsRules, /does \*\*not\*\* apply to isolated `worker` or `verifier` subagents/);
+  assert.match(agentsRules, /proactively define and maintain path-scoped verification gates/i);
+
+  const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
+  assert.match(wrapUp, /Skip re-running the project's code test suite/i);
+  assert.match(wrapUp, /path-scoped verification gates/i);
 });

@@ -26,10 +26,12 @@ Because `wrap-up` is strictly a documentation and project-context procedure (tou
    - Flag any uncommitted edits, untracked scratch files, or open feature worktrees.
    - If a verified feature worktree is ready to land, merge it into `main` via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) first (or confirm with the user that it is intentionally left in-flight) before committing `wrap-up` documentation updates on `main`.
 <!-- RIG:IF distribution=rig -->
-2. Run the project's test suite and documentation linters (`rig check-docs` and `rig reflow-docs --check`).
+2. Run documentation linters (`rig check-docs` and `rig reflow-docs --check`).
 <!-- RIG:ELSE -->
-2. Run the project's test suite and documentation linters (`node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check`).
+2. Run documentation linters (`node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check`).
 <!-- RIG:ENDIF -->
+   - Skip re-running the project's code test suite when `HEAD` on `main` already matches a verified merge commit (or only documentation files changed since the last verified commit);
+     otherwise run the applicable verification gate via a subagent or with stdout/stderr redirected to a scratch log so raw test traces never enter the main `architect` context.
    - Do not declare wrap-up complete while tests or doc checks are failing.
 
 ---
@@ -60,6 +62,7 @@ Scan the session from the first turn to the last for three categories of durable
      - **`Not sanctioned`** — Recorded so the idea is not forgotten, but explicitly out of scope unless priorities change.
 3. **Cross-session project context & workflow rules (`AGENTS.md`):**
    - If a non-obvious domain invariant, footgun, or reusable project convention emerged, update `# Project Context` in `AGENTS.md` (or propose an update to [`rules/AGENTS.md`](../../rules/AGENTS.md) when working on `agent-rig` itself).
+   - If the session introduced a new independent subsystem (such as adding a `frontend/` alongside a backend) or a multi-stack repo still lists only a monolithic verification command, proactively add path-scoped verification gates alongside the full gate in `AGENTS.md`.
    - When a slice refines or hardens a contract, schema, or invariant already governed by an ADR, update the governing ADR under `docs/adr/` first and keep `AGENTS.md` to a concise guardrail linking inward to that ADR.
 
 ---

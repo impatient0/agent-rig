@@ -2664,13 +2664,70 @@ test('checkRepoPendingUpdates and updateRepo prune obsolete skills from self-con
     mkdirSync(legacySkillDir, { recursive: true });
     writeFileSync(path.join(legacySkillDir, 'SKILL.md'), '---\nname: backlog-audit\n---\n# Legacy\n', 'utf8');
 
+    // Also add a project-owned custom skill inside .claude/skills/my-project-skill
+    const customSkillDir = path.join(dir, '.claude/skills/my-project-skill');
+    mkdirSync(customSkillDir, { recursive: true });
+    writeFileSync(path.join(customSkillDir, 'SKILL.md'), '---\nname: my-project-skill\n---\n# Custom\n', 'utf8');
+
     const pending = checkRepoPendingUpdates(dir, { rigRoot: RIG_ROOT, homeDir: fakeHome });
     assert.equal(pending.hasPendingUpdates, true);
     assert.ok(pending.pendingFiles.includes(legacySkillDir));
+    assert.equal(pending.pendingFiles.includes(customSkillDir), false);
 
     const res = updateRepo(dir, { rigRoot: RIG_ROOT, autoCommit: false, homeDir: fakeHome });
     assert.ok(res.removed.includes(legacySkillDir));
     assert.equal(existsSync(legacySkillDir), false);
+    assert.equal(res.removed.includes(customSkillDir), false);
+    assert.equal(existsSync(path.join(customSkillDir, 'SKILL.md')), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('isSelfContainedRepo and updateRepo never mistake project-owned skills/ for vendored rig assets or delete them', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rig-project-skills-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-project-skills-home-'));
+  try {
+    // 1. Lightweight attached repo (no .rig/bin/rig.mjs) with project-owned skills/ and .claude/skills/
+    mkdirSync(path.join(dir, '.rig/hooks'), { recursive: true });
+    writeFileSync(path.join(dir, '.rig/hooks/pre-commit'), '#!/bin/sh\n', 'utf8');
+    const projectSkillDir = path.join(dir, 'skills/envoy');
+    mkdirSync(projectSkillDir, { recursive: true });
+    writeFileSync(path.join(projectSkillDir, 'SKILL.md'), '---\nname: envoy\n---\n# Project Skill\n', 'utf8');
+    const customDotSkillDir = path.join(dir, '.claude/skills/team-helper');
+    mkdirSync(customDotSkillDir, { recursive: true });
+    writeFileSync(path.join(customDotSkillDir, 'SKILL.md'), '---\nname: team-helper\n---\n# Team Skill\n', 'utf8');
+
+    // Neither project-owned skills/ nor project-owned .claude/skills/ makes the repo self-contained
+    assert.equal(isSelfContainedRepo(dir), false);
+
+    // 2. Standard initRepo attached repo (with .rig/bin/rig.mjs, exact Envoy layout) + project-owned skills/ and .claude/skills/
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+    spawnSync('git', ['-C', dir, 'config', 'user.email', 'test@example.com']);
+    spawnSync('git', ['-C', dir, 'config', 'user.name', 'Test']);
+
+    initRepo(dir, { selfContained: false, worktrees: false, homeDir: false, force: true });
+    spawnSync('git', ['-C', dir, 'add', '-A']);
+    spawnSync('git', ['-C', dir, 'commit', '-q', '-m', 'initial']);
+
+    // checkRepoPendingUpdates must NOT flag project-owned skills or root/dot-harness rig vendoring
+    const pending = checkRepoPendingUpdates(dir, { rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(pending.pendingFiles.includes(projectSkillDir), false);
+    assert.equal(pending.pendingFiles.includes(customDotSkillDir), false);
+    assert.equal(pending.pendingFiles.some((p) => p.startsWith(path.join(dir, 'skills'))), false);
+    assert.equal(pending.pendingFiles.some((p) => p.startsWith(path.join(dir, '.claude'))), false);
+
+    // updateRepo must preserve project-owned skills and never dump rig assets into repo root or .claude/
+    const res = updateRepo(dir, { rigRoot: RIG_ROOT, autoCommit: false, homeDir: fakeHome });
+    assert.equal(existsSync(path.join(projectSkillDir, 'SKILL.md')), true);
+    assert.equal(existsSync(path.join(customDotSkillDir, 'SKILL.md')), true);
+    assert.equal(existsSync(path.join(dir, 'agents')), false);
+    assert.equal(existsSync(path.join(dir, 'rules')), false);
+    assert.equal(existsSync(path.join(dir, 'scripts')), false);
+    assert.equal(existsSync(path.join(dir, 'skills/dispatch')), false);
+    assert.equal(existsSync(path.join(dir, '.claude/skills/dispatch')), false);
+    assert.equal(res.removed.length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });

@@ -57,7 +57,7 @@ if the Worker genuinely hits an architectural fork or unexpected wall, the 5 Sto
 Do not serialize slices into separate waves merely because they touch independent regions of the same file (such as separate CLI subcommands, separate sections of `README.md`, or separate test cases in a shared test file).
 However, sequence Slice B behind Slice A (into the next wave or a linear branch stack) when:
 1. Slice B functionally depends on a runtime contract, helper, or module introduced by Slice A.
-2. Slice A performs a structural or code-motion refactor (moving, extracting, renaming, or rewriting the exact functions or code blocks that Slice B must modify), where running in parallel would force Worker B to implement against an obsolete layout and manually re-port its changes during conflict resolution.
+2. Slice A performs a structural or code-motion refactor (moving, extracting, renaming, rewriting, or changing the signature of shared types/functions that Slice B calls or modifies), where running in parallel would force Worker B to implement against an obsolete layout or call shape and manually re-port its changes during conflict resolution.
 3. The backlog item or user explicitly specifies an execution order.
 
 For genuinely independent slices (including those with only incidental, localized file overlap), dispatch up to **3 Bucket 1 slices concurrently** off `main` in the same turn and rely on the **On-Hold in Worktree** lifecycle (`git merge main` inside the Worker's worktree) to resolve minor textual collisions when landing on `main`.
@@ -81,6 +81,7 @@ Record the following fields:
   Citing the governing ADR or spec section.
   State **what** behavior and invariants must hold, not **how** to write the code:
   do not paste implementation code blocks, shell script bodies, or line-by-line edit recipes into the brief.
+  When the slice changes the shape of a shared internal type or authorized contract, state that the change must be propagated to all in-repo callers with zero compatibility shims (explicitly authorizing caller fan-out beyond the default file cap if wide propagation is anticipated), without enumerating the call sites yourself.
 - **Backlog isolation:**
   Workers must never edit [`docs/backlog.md`](../../docs/backlog.md) inside feature worktrees;
   Workers report any out-of-scope discoveries under `Discovered Follow-Ups (Out of Scope)` (`<file>:<line> — <observation>`), and only the Tech Lead updates [`docs/backlog.md`](../../docs/backlog.md) directly on `main` after a wave is merged.

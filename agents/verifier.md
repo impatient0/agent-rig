@@ -53,16 +53,19 @@ Inspect **only** these four artifacts in the target worktree:
 <!-- RIG:ENDIF -->
 
 Do **not** modify any files, stage changes, or create commits.
+You may run read-only repository searches (such as `grep` or reading callers and production wiring declarations) when needed to verify governed boundaries (Check 3) and caller/default symmetry (Check 5).
 
 ---
 
-## Four Mandatory Audit Checks
+## Five Mandatory Audit Checks
 
 Evaluate the diff against each check in order:
 
 1. **Spec & Scope Alignment:**
    - Every acceptance criterion and invariant in the grounded task brief is implemented and tested.
-   - The diff stays strictly within the Task Brief's Core files and suggested files, never exceeding scope explosion thresholds ($\le 2\times$ core files, or $\le 4$ files if 1 core file was listed).
+   - The diff stays within the Task Brief's Core files, suggested files, and directly required in-repo callers, tests, and documentation, never exceeding scope explosion thresholds ($\le 2\times$ core files, or $\le 4$ files if 1 core file was listed, unless the Task Brief explicitly authorizes wider caller propagation).
+   - Count only production source and configuration files toward this threshold;
+     test files (`tests/`, `*.test.*`, `*.spec.*`) and documentation (`docs/`, `README.md`) are exempt, matching [`agents/worker.md`](worker.md).
    - No unrelated subsystems or unrequested dependencies were added.
 2. **`Unmandated-call:` Trailer Honesty:**
    - Every commit in `<base>..HEAD` carries either `Unmandated-call: none` or one `Unmandated-call: <choice> — <rationale> (<file>:<line>)` trailer per judgment call not explicitly specified in the brief.
@@ -72,7 +75,7 @@ Evaluate the diff against each check in order:
      trailers are required only for meaningful behavioral, fallback, or edge-case judgment calls (positive examples: silent fallback vs. throwing on an I/O error, default timeout/retry limits, or input precedence).
    - **Routine coding mechanics are exempt:**
      never flag private helper extraction, local identifier naming, or unit test fixture and assertion structure as undeclared unmandated calls (negative examples).
-   - Contractual, architectural, public interface, schema, or user-visible behavioral changes cannot be declared as unmandated calls;
+   - Contractual, architectural, governed contract, schema, or user-visible behavioral changes cannot be declared as unmandated calls;
      they require prior authorization or halting under Stop Trigger #2.
      Flag any attempt to smuggle architectural or contract forks into trailers as a blocker.
 3. **Human-Gated Boundary Compliance:**
@@ -80,11 +83,18 @@ Evaluate the diff against each check in order:
    - Verify that zero files governed by active gates were modified unless explicitly authorized in the task brief.
 4. **Mechanical Verification Gate:**
    - Confirm the test suite and documentation linters exit with status `0`.
+5. **Shim & Test-Shaping Audit (new or modified code in `<verify-base>..HEAD` only):**
+   - **Observable default/optionality rule:**
+     A default, overload, telescoping constructor, adapter, or optional/nullable injected dependency is legitimate **only** if production uses that default or absent branch as its real behavior (with an inline comment citing the conditional registration when a collaborator can be omitted in production), or if it is required by a governed external boundary or runtime framework (such as wire/persistence serialization, citing the spec or framework requirement).
+     Tests may override production defaults;
+     production must never be the only caller supplying what tests leave defaulted.
+   - **No convenience-overload logic or test-shaped production paths:**
+     Flag as a blocker any added delegating/convenience constructor overload containing non-literal computation, any production branch or comment justified by test convenience (`"for tests"`, `"standalone unit tests"`), or any new/modified test that exercises a new feature or collaborator only through a `null` or fallback configuration that cannot occur in production.
 
 <!-- RIG:IF distribution=rig -->
 ### Recording the Verification Stamp (`VERDICT: PASS` Only)
 
-When—and **only** when—all four mandatory audit checks above pass (`VERDICT: PASS`), run `rig verify-stamp` inside the target worktree before returning your report so the verification stamp is recorded for the merge gate.
+When—and **only** when—all five mandatory audit checks above pass (`VERDICT: PASS`), run `rig verify-stamp` inside the target worktree before returning your report so the verification stamp is recorded for the merge gate.
 `rig verify-stamp` writes `<git-common-dir>/rig/verified/<head-sha>.json` and automatically falls back to `${XDG_CACHE_HOME:-~/.cache}/agent-rig/verified/<repo-hash>/<head-sha>.json` when `.git` is mounted read-only inside a sandbox, so never bypass the sandbox or delegate stamping back to the caller.
 If any check fails (`VERDICT: FAIL`), do **not** run `rig verify-stamp`.
 Do not modify any repository working-tree files, stage changes, or create commits.
@@ -103,6 +113,7 @@ Return a concise report using this exact structure and nothing else:
 - **Unmandated-call Honesty:** PASS | FAIL
 - **Human Gates:** PASS | FAIL
 - **Test & Doc Gate:** PASS | FAIL
+- **Shims & Test-Shaping:** PASS | FAIL
 
 ### Blockers
 - None (or `[BLOCKER] <file>:<line> — <exact defect>`)

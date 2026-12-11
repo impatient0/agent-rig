@@ -45,6 +45,7 @@ Because `ground` is an interactive `architect`-tier alignment and documentation 
 Before diving into detailed option trade-offs, present a concise map of the target scope:
 1. **Slice decomposition & wave sequencing:**
    Break oversized milestones into concrete slices and identify functional dependencies or structural/code-motion conflicts (which slices can run concurrently in one wave vs. must sequence across waves).
+   When a slice reshapes a widely used internal type or signature, note the rough caller fan-out and split or sequence a dedicated reshape-and-propagate slice before feature slices if propagation would exceed a Worker's default file cap.
 2. **Prerequisites & external blockers:**
    List external dependencies, upstream API/schema contracts, credentials, or local environment prerequisites (such as offline package caches or running daemons) that must be satisfied before execution.
 3. **Tentative Gear 1 vs. Gear 2 routing (structural criteria, not vibes):**

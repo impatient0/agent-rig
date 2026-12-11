@@ -222,3 +222,29 @@ Auditing three consecutive greenfield milestone sessions (M2, M3, and M4 in a re
 
 **Fix in [`skills/ground/SKILL.md`](../skills/ground/SKILL.md) and `rig init --roadmap`:**
 `ground` formalizes interactive 2–4 slice milestone and backlog refinement as an `architect`-tier skill separate from `/dispatch`, requiring deliberate (not shotgun) code grounding, upstream/config-layer boundary checks, anti-anchoring option framing (`Option A` / `Option B` / `Strongest Downside of Option A` / `Reversibility` plus live fact verification), structural Gear 1 vs. Gear 2 routing, direct `main` persistence of ADRs and grounded slices, and an explicit same-session vs. fresh-session handoff choice.
+
+---
+
+## 13. Why Contract Gates Use Observable Boundaries and Check 5 Uses Caller-Default Symmetry
+
+Reviewing a long-lived Java/Spring service evolved across six ADR-driven slices revealed that ~36% of a 2,371-line class consisted of test-only telescoping constructors, optional-dependency `null` guards on unconditionally registered beans, and divergent fallback branches that unit tests exercised instead of the real production paths.
+These were not random slips—four interacting `agent-rig` rules made "add an overload / make it nullable / add a fallback" the cheapest compliant edit while making honest caller propagation look risky:
+
+1. **Visibility conflated with contracts:**
+   [`rules/contract-change-gate.md`](../rules/contract-change-gate.md) previously gated shapes crossing "module or package boundaries" and told the Cold Verifier to fail any modified "public signature", rewarding additive overloads over updating callers.
+2. **Ambiguous scope boundaries and Check 1 mismatch:**
+   The universal anti-refactoring clause left caller updates looking like out-of-scope adjacent edits, while Check 1 in [`agents/verifier.md`](../agents/verifier.md) required diffs to stay strictly within Core files and omitted the test/doc exemption from [`agents/worker.md`](../agents/worker.md).
+3. **Broken-windows contagion:**
+   Once an early slice introduced telescoping constructors and optional bean wiring, subsequent isolated Workers copied that pattern as the "local convention" across sibling classes.
+4. **Intent is unverifiable by a light Verifier:**
+   Checking whether an optional parameter was "added to avoid updating callers" asks a light Verifier model to guess author intent and risks false positives on healthy dependency-injection defaults (such as `homeDir = os.homedir()` in `bin/rig.mjs`).
+
+**Fix across [`rules/contract-change-gate.md`](../rules/contract-change-gate.md), [`rules/AGENTS.md`](../rules/AGENTS.md), [`agents/worker.md`](../agents/worker.md), [`agents/verifier.md`](../agents/verifier.md), [`skills/dispatch/SKILL.md`](../skills/dispatch/SKILL.md), and [`skills/ground/SKILL.md`](../skills/ground/SKILL.md):**
+- **Observable contract boundary & explicit caller propagation:**
+  Contracts are defined by external or atomic-deploy observable shapes (wire, persistence, published/independently deployed surfaces, or boundaries explicitly locked in `AGENTS.md`), never language-level visibility alone;
+  updating in-repo production and test callers is explicitly in scope, and [`agents/verifier.md`](../agents/verifier.md) Check 1 aligns with [`agents/worker.md`](../agents/worker.md) Stop Trigger #4 (honoring brief-authorized fan-out and the test/doc exemption).
+- **Observable default/optionality symmetry (Check 5) + anti-contagion:**
+  A default, overload, or optional dependency is legitimate only if production uses that default or absent branch as its real behavior (citing conditional production registration inline) or if required by a governed external boundary or runtime framework (such as ORM/serialization);
+  tests may override production defaults, never the reverse, and Workers must never replicate pre-existing shims found in surrounding code.
+- **Deliberately deferred cross-slice audits:**
+  Broader cross-slice checks (accretion tripwires, Verifier debt radars, and a dedicated code-audit skill) are deferred until manual audits establish their signal-to-noise ratio without overloading light Verifier models.

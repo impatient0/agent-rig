@@ -83,6 +83,9 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 - **Optional Playwright `browser-driver` plugin/skill:**
   Re-introduce the headless Playwright REPL skill only if Antigravity's native browser tools prove insufficient for deterministic geometry verification in real projects.
 
+- **Tier 3 cross-slice hygiene checks and churn-scoped `/code-audit` skill:**
+  Evaluate adding `ground` accretion tripwires, a bounded non-blocking Verifier debt radar, `wrap-up` debt-signal routing, or a cold-session churn-scoped `/code-audit` skill (targeting cross-slice duplicate types, drifted dual derivations, and pre-existing shims/fallbacks per [`docs/field-notes.md`](field-notes.md)) only after manual codebase audits (starting with Envoy) measure real signal-to-noise without overloading light Verifier models.
+
 ## Not sanctioned
 <!-- Recorded so the idea is not forgotten, but explicitly out of scope unless priorities change. -->
 

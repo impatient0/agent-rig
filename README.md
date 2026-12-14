@@ -90,7 +90,7 @@ rig update --all
 ### 2. Configure Execution Tiers & Model Profiles (`rig profile`)
 
 `agent-rig` organizes work across four canonical execution tiers:
-- **`architect`** — Main session / Tech Lead (interactive milestone/backlog grounding, triage, backlog/doc auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
+- **`architect`** — Main session / Tech Lead (interactive milestone/backlog grounding, fresh-session handoff, triage, backlog/doc auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
 - **`worker`** — Isolated implementation subagents in [`agents/worker.md`](agents/worker.md) under [`skills/dispatch/SKILL.md`](skills/dispatch/SKILL.md).
 - **`verifier`** — Cold audit subagent in [`agents/verifier.md`](agents/verifier.md).
 - **`utility`** — Fast mechanical procedures ([`skills/merge-to-main/SKILL.md`](skills/merge-to-main/SKILL.md), [`skills/rig-update/SKILL.md`](skills/rig-update/SKILL.md), [`skills/secure-credential-handoff/SKILL.md`](skills/secure-credential-handoff/SKILL.md)) and targeted read-only research subagents.
@@ -371,6 +371,8 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 
 ### Skills (`skills/`) & Subagents (`agents/`)
 - [`ground`](skills/ground/SKILL.md) — Interactive 2–4 slice milestone and backlog grounding (`Open Decisions = 0`, anti-anchoring trade-off framing, structural Gear 1 vs. Gear 2 routing, and same-session vs. fresh-session handoff to [`dispatch`](skills/dispatch/SKILL.md)).
+- [`handoff`](skills/handoff/SKILL.md) — Clean-trunk fresh-session handoff:
+  verifies clean `main`, flushes unsettled decisions and rejected alternatives into `docs/adr/` and [`docs/backlog.md`](docs/backlog.md), and emits a lean copy-pasteable starter prompt for Gear 2 [`dispatch`](skills/dispatch/SKILL.md), Gear 1 interactive pairing, or an explicitly targeted sibling repository.
 - [`dispatch`](skills/dispatch/SKILL.md) — Triage → Isolated Worker → Cold Verifier pipeline.
 - [`agents/worker.md`](agents/worker.md) — Isolated Worker subagent prompt, line-level epistemic hygiene, and five hard stop triggers.
 - [`agents/verifier.md`](agents/verifier.md) — Cold Verifier subagent prompt and `VERDICT: PASS | FAIL` checklist (runs tests live, strictly read-only for code).

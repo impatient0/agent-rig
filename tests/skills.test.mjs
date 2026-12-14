@@ -7,6 +7,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 
 const CORE_SKILLS = [
   'ground',
+  'handoff',
   'dispatch',
   'doc-audit',
   'wrap-up',
@@ -84,4 +85,15 @@ test('verification hygiene rules enforce zero-delta fast-path, delta scoping, an
   const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
   assert.match(wrapUp, /Skip re-running the project's code test suite/i);
   assert.match(wrapUp, /path-scoped verification gates/i);
+});
+
+test('handoff skill enforces clean-main persistence flush, scoped/parallel safety, and pointer-first templates', () => {
+  const handoff = readFileSync(path.join(REPO_ROOT, 'skills/handoff/SKILL.md'), 'utf8');
+  assert.match(handoff, /In-flight code worktree handoffs are out of scope/i);
+  assert.match(handoff, /Concurrent-Session Boundary/);
+  assert.match(handoff, /Flush durable decisions on `main`/i);
+  assert.match(handoff, /Pre-Authorized Gates/);
+  assert.match(handoff, /Explicitly Ruled Out \/ Do Not/);
+  assert.match(handoff, /Cross-Repo Target Rule/);
+  assert.match(handoff, /## Handoff Audit/);
 });

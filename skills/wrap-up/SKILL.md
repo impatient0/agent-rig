@@ -95,6 +95,7 @@ Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/inde
      Uncommitted changes, missing doc links, or unmerged worktree branches ready for [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md).
    - **Recorded & safe to defer:**
      Items captured or re-tiered in [`docs/backlog.md`](../../docs/backlog.md) or ADRs with their exact file links.
+   - If the user wants to immediately continue queued `Do next` or `Ready, unblocked` work in a fresh session, offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) (`/handoff`) to generate a clean-trunk starter prompt.
 
 ---
 

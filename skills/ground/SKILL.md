@@ -100,7 +100,7 @@ Once `Open Decisions = 0` and the user confirms the slice plan and Gear routing:
      Start [`skills/dispatch/SKILL.md`](../dispatch/SKILL.md) (or Gear 1 interactive pairing in a linked worktree) immediately with full conversational nuance.
      Best when session context is still lean (roughly `< 150k–180k` tokens), running 1–2 immediate waves, and dead-end exploration stayed small.
    - **Option B — Hand off to a fresh session:**
-     End this grounding session cleanly on `main` and open a fresh session to run `/dispatch` purely from the committed `docs/adr/` + [`docs/backlog.md`](../../docs/backlog.md) pair.
+     End this grounding session cleanly on `main` and invoke [`skills/handoff/SKILL.md`](../handoff/SKILL.md) to emit a lean, pointer-first starter prompt anchored to the committed `docs/adr/` + [`docs/backlog.md`](../../docs/backlog.md) pair (or open a fresh session directly to run `/dispatch`).
      Explicitly recommend Option B when grounding was heavy or exploratory, when context is already elevated (roughly `> 200k` tokens or after a prior Gear 1 slice), or when 3+ sequential waves or external cross-repo waits remain.
 
 ---
@@ -131,5 +131,5 @@ Return a final grounding summary (once `Open Decisions = 0`) using this exact st
 - **Human Gates Cleared:** `<None or authorized UI/contract spec>`
 
 ### Next Step
-- Proceed in this session with `/dispatch` (or Gear 1 worktree), OR open a fresh session and run `/dispatch` against the committed slices in `docs/backlog.md`.
+- Proceed in this session with `/dispatch` (or Gear 1 worktree), OR run `/handoff` (`skills/handoff/SKILL.md`) to generate a copy-pasteable starter prompt for a fresh session against the committed slices in `docs/backlog.md`.
 ```

@@ -47,19 +47,9 @@ Never use the starter prompt as a shadow source of truth for durable repository 
    Run `git status --short` and `git worktree list`.
    - Confirm the root checkout is on `main` (or `master`) with a clean working tree (aside from documentation edits staged during Step 2.2).
    - If uncommitted code edits exist, or an open worktree owns unmerged changes required by the handed-off scope, halt and instruct the user to finish and merge via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) first.
-2. **Flush durable decisions on `main` before emitting the prompt (Same-Repo Handoffs):**
-   Scan the session from first turn to last for settled architectural decisions, contracts, **rejected alternatives**, or slice specs not yet persisted on `main`:
-   - Record durable architectural decisions, contracts, invariants, and **rejected alternatives** in the governing ADR under `docs/adr/` (creating a new numbered ADR with a concise frontmatter `description` when no existing ADR owns the concern).
-   - Record or update the grounded concrete slices in [`docs/backlog.md`](../../docs/backlog.md) (`Do next` / `Ready, unblocked` / `Gated on an in-flight milestone`) with Core files, unambiguous acceptance criteria linking inward to the governing ADR, explicit wave order, and deterministic verification command.
-<!-- RIG:IF distribution=rig -->
-   - Run `rig reflow-docs` and `rig check-docs --fix` (verifying with `rig check-docs` and `rig reflow-docs --check`), then commit directly on `main` with a `docs:` Conventional Commit and `Unmandated-call:` trailer.
-<!-- RIG:ELSE -->
-   - Run `node scripts/reflow-docs.mjs` and `node scripts/check-doc-links.mjs --fix` (verifying with `node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check`), then commit directly on `main` with a `docs:` Conventional Commit and `Unmandated-call:` trailer.
-<!-- RIG:ENDIF -->
-<!-- RIG:IF harness=antigravity -->
-   - Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/index.lock` and `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
-<!-- RIG:ENDIF -->
-   - If [`skills/ground/SKILL.md`](../ground/SKILL.md) or [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) already persisted all settled decisions and `main` is clean, skip straight to Step 2.3.
+2. **Ensure durable decisions are flushed on `main` (via `ground` or `wrap-up`):**
+   - If [`skills/ground/SKILL.md`](../ground/SKILL.md) or [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) already persisted all settled decisions, rejected alternatives, and slice updates on `main` and the tree is clean, skip straight to Step 2.3.
+   - Otherwise, run [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) (Steps 2–3) on `main` as a prerequisite so every settled architectural decision, contract, **rejected alternative**, and grounded slice is recorded in `docs/adr/` and [`docs/backlog.md`](../../docs/backlog.md), linted, and committed on `main` before emitting the starter prompt.
 3. **Ground every citation mechanically from git and disk:**
    Read the live commit SHA (`git rev-parse --short HEAD`), exact committed ADR paths and section headings, exact slice titles in [`docs/backlog.md`](../../docs/backlog.md), and Core file paths from disk rather than relying on high-context conversational recall.
 
@@ -111,28 +101,28 @@ Apply this rule **only** when the user explicitly asks to hand off work to a dif
 
 ## Step 4 — Emit the Pre-Copy Handoff Audit
 
-Present a short **Handoff Audit** right above the copy-pasteable starter prompt so the user can verify committed state, cleared human gates, and ruled-out items in seconds before pasting into a fresh session.
-Do not automatically run [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) unless the user asks for a full end-of-session backlog audit;
-if merged slices still remain unpruned in [`docs/backlog.md`](../../docs/backlog.md), note that briefly in the audit.
+Present a short **Handoff Audit** as native Markdown right above the copy-pasteable starter prompt so the user can verify committed state, cleared human gates, and ruled-out items in seconds before pasting into a fresh session.
 
 ---
 
 ## Output Format
 
-Return the pre-copy audit followed by the copy-pasteable starter prompt using these two fenced blocks:
+Render `### Handoff Audit` as native Markdown (not inside a code fence) so the UI renders it cleanly, followed by the copy-pasteable starter prompt inside a single fenced `markdown` block:
 
-```markdown
-## Handoff Audit
+### Handoff Audit
 
-- **Target:** Same-Repo Gear 2 (`/dispatch`) | Same-Repo Gear 1 | Cross-Repo (`<target-repo>`)
-- **Committed Anchor:** `<short-sha>` (`main` clean)
-- **Docs Flushed on `main`:** None (already committed at `<short-sha>`) | `<commit-sha>` (`docs/adr/...`, `docs/backlog.md`)
-- **Pre-Authorized Gates:** None | `<concise list of cleared UI/contract gates with ADR citations>`
-- **Concurrent-Session Boundary:** None | `<active parallel scope staying in this session>`
-- **Backlog Hygiene Note:** Clean | `<optional note if prior merged items still need /wrap-up pruning>`
+- **Target:**
+  Same-Repo Gear 2 (`/dispatch`) | Same-Repo Gear 1 | Cross-Repo (`<target-repo>`)
+- **Committed Anchor:**
+  `<short-sha>` (`main` clean)
+- **Docs Flushed on `main`:**
+  None (already committed at `<short-sha>`) | `<commit-sha>` (`docs/adr/...`, [`docs/backlog.md`](../../docs/backlog.md))
+- **Pre-Authorized Gates:**
+  None | `<concise list of cleared UI/contract gates with ADR citations>`
+- **Concurrent-Session Boundary:**
+  None | `<active parallel scope staying in this session>`
 
 Review the pre-authorized gates and `Explicitly Ruled Out / Do Not` bullets below before pasting into the fresh session.
-```
 
 ```markdown
 First verify `git rev-parse --short HEAD` matches `<short-sha>` and `git status --short` is clean (if `main` has moved, inspect `git log <short-sha>..HEAD` before acting).

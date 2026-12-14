@@ -91,9 +91,9 @@ test('handoff skill enforces clean-main persistence flush, scoped/parallel safet
   const handoff = readFileSync(path.join(REPO_ROOT, 'skills/handoff/SKILL.md'), 'utf8');
   assert.match(handoff, /In-flight code worktree handoffs are out of scope/i);
   assert.match(handoff, /Concurrent-Session Boundary/);
-  assert.match(handoff, /Flush durable decisions on `main`/i);
+  assert.match(handoff, /Ensure durable decisions are flushed on `main`/i);
   assert.match(handoff, /Pre-Authorized Gates/);
   assert.match(handoff, /Explicitly Ruled Out \/ Do Not/);
   assert.match(handoff, /Cross-Repo Target Rule/);
-  assert.match(handoff, /## Handoff Audit/);
+  assert.match(handoff, /### Handoff Audit/);
 });

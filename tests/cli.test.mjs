@@ -247,7 +247,7 @@ test('detectHarnesses, installRig, and updateRig manage state, hydrate roles, an
     assert.match(agyVerifier, /\(\.rig\/rules\/ui-change-gate\.md\)/);
     assert.doesNotMatch(agyVerifier, /\(\.\.\/rules\//);
     const agyWorker = readFileSync(path.join(agyPluginDir, 'agents/worker.md'), 'utf8');
-    assert.match(agyWorker, /gemini-4-hydrogen/);
+    assert.match(agyWorker, /gemini-helium-tiered-xhigh/);
     assert.match(agyWorker, /^subagent: true$/m);
     assert.match(agyWorker, /^mainAgent: false$/m);
     assert.match(agyWorker, /^tools: \[read_file, edit_file, write_file, run_command, manage_task\]$/m);
@@ -639,19 +639,21 @@ test('loadCatalog, resolveSubagentModel, resolveProfile, and hydrateText enforce
     assert.ok(catalog.harnesses.claude);
     assert.ok(catalog.models['gemini-4-carbon']);
     assert.ok(catalog.models['gemini-4-neon']);
-    assert.ok(catalog.models['gemini-4-hydrogen-tiered-xhigh']);
+    assert.ok(catalog.models['gemini-helium-tiered-xhigh']);
+    assert.ok(catalog.models['gemini-helium']);
     assert.ok(catalog.models['gemini-4-hydrogen-tiered-high']);
     assert.ok(catalog.models['gemini-3.5-flash-lite']);
     assert.ok(catalog.models['claude-fable-5-2']);
     assert.ok(catalog.models['claude-opus-5-5']);
+    assert.ok(catalog.models['gpt-6.3-astra']);
 
     // Builtin model mappings
     assert.equal(resolveSubagentModel('antigravity', 'gemini-4-carbon', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'inherit');
     assert.equal(resolveSubagentModel('antigravity', 'gemini-4-neon', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'inherit');
-    assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-xhigh', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'pro');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-helium-tiered-xhigh', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'pro');
+    assert.equal(resolveSubagentModel('antigravity', 'gemini-helium', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'pro');
     assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen-tiered-high', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
     assert.equal(resolveSubagentModel('antigravity', 'gemini-4-hydrogen', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
-    assert.equal(resolveSubagentModel('antigravity', 'gemini-3-8-flash', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash');
     assert.equal(resolveSubagentModel('antigravity', 'gemini-3.5-flash-lite', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'flash_lite');
     assert.equal(resolveSubagentModel('claude', 'claude-fable-5-2', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'fable');
     assert.equal(resolveSubagentModel('claude', 'claude-opus-5-5', null, { rigRoot: RIG_ROOT, homeDir: fakeHome }), 'opus');
@@ -681,8 +683,9 @@ test('loadCatalog, resolveSubagentModel, resolveProfile, and hydrateText enforce
     assert.equal(profile.harness, 'antigravity');
     assert.equal(profile.profileName, 'antigravity-pro');
     assert.deepEqual(Object.keys(profile.roles).sort(), ['architect', 'utility', 'verifier', 'worker']);
-    assert.equal(profile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
-    assert.equal(profile.roles.worker.subagentModel, 'flash');
+    assert.equal(profile.roles.worker.model, 'gemini-helium-tiered-xhigh');
+    assert.equal(profile.roles.worker.subagentModel, 'pro');
+    assert.equal(profile.roles.worker.effort, 'max');
     assert.equal(profile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
     assert.equal(profile.roles.verifier.subagentModel, 'flash');
     assert.equal(profile.roles.utility.model, 'gemini-3.5-flash-lite');
@@ -690,11 +693,12 @@ test('loadCatalog, resolveSubagentModel, resolveProfile, and hydrateText enforce
 
     const ultraProfile = resolveProfile('antigravity', { profileName: 'antigravity-ultra', rigRoot: RIG_ROOT, homeDir: fakeHome });
     assert.equal(ultraProfile.roles.architect.model, 'gemini-4-carbon');
-    assert.equal(ultraProfile.roles.worker.model, 'gemini-4-hydrogen-tiered-high');
-    assert.equal(ultraProfile.roles.worker.subagentModel, 'flash');
-    assert.equal(ultraProfile.roles.worker.effort, 'high');
-    assert.equal(ultraProfile.roles.verifier.model, 'gemini-4-hydrogen-tiered-high');
-    assert.equal(ultraProfile.roles.verifier.subagentModel, 'flash');
+    assert.equal(ultraProfile.roles.worker.model, 'gemini-helium-tiered-xhigh');
+    assert.equal(ultraProfile.roles.worker.subagentModel, 'pro');
+    assert.equal(ultraProfile.roles.worker.effort, 'max');
+    assert.equal(ultraProfile.roles.verifier.model, 'gemini-helium-tiered-xhigh');
+    assert.equal(ultraProfile.roles.verifier.subagentModel, 'pro');
+    assert.equal(ultraProfile.roles.verifier.effort, 'max');
 
     const claudePro = resolveProfile('claude', { profileName: 'claude-pro', rigRoot: RIG_ROOT, homeDir: fakeHome });
     assert.equal(claudePro.roles.architect.model, 'claude-opus-5-5');
@@ -709,17 +713,23 @@ test('loadCatalog, resolveSubagentModel, resolveProfile, and hydrateText enforce
     assert.equal(claudeMax.roles.verifier.effort, 'medium');
 
     const codexDefault = resolveProfile('codex', { profileName: 'codex-default', rigRoot: RIG_ROOT, homeDir: fakeHome });
+    assert.equal(codexDefault.roles.architect.model, 'gpt-6.3-astra');
+    assert.equal(codexDefault.roles.architect.effort, 'high');
     assert.equal(codexDefault.roles.verifier.model, 'gpt-6.2-sol');
     assert.equal(codexDefault.roles.verifier.effort, 'medium');
 
     const cursorDefault = resolveProfile('cursor', { profileName: 'cursor-default', rigRoot: RIG_ROOT, homeDir: fakeHome });
-    assert.equal(cursorDefault.roles.verifier.model, 'claude-sonnet-5-5');
+    assert.equal(cursorDefault.roles.architect.model, 'grok-4-7');
+    assert.equal(cursorDefault.roles.architect.effort, 'high');
+    assert.equal(cursorDefault.roles.worker.model, 'grok-4-7');
+    assert.equal(cursorDefault.roles.verifier.model, 'grok-4-7');
     assert.equal(cursorDefault.roles.verifier.effort, 'medium');
+    assert.equal(cursorDefault.roles.utility.model, 'composer-2-5');
 
     // Hydration replaces all placeholders
     const sampleTemplate = 'Profile: {{RIG_PROFILE}} for {{RIG_HARNESS}}. Worker: {{SUBAGENT_MODEL_WORKER}} ({{MODEL_WORKER}}, {{EFFORT_WORKER}}). Verifier: {{SUBAGENT_MODEL_VERIFIER}}.';
     const hydrated = hydrateText(sampleTemplate, profile);
-    assert.equal(hydrated, 'Profile: antigravity-pro for antigravity. Worker: flash (gemini-4-hydrogen-tiered-high, high). Verifier: flash.');
+    assert.equal(hydrated, 'Profile: antigravity-pro for antigravity. Worker: pro (gemini-helium-tiered-xhigh, max). Verifier: flash.');
 
     // Hydration fails on unresolved token
     assert.throws(
@@ -761,8 +771,8 @@ test('rig profile and rig model resolve inspect, switch, and set profile roles',
     assert.equal(initialProfiles.profiles['antigravity-pro'].isActive, true);
 
     const resolvedWorker = resolveRoleModel('worker', { harness: 'antigravity', rigRoot: fakeRig, homeDir: fakeHome });
-    assert.equal(resolvedWorker.model, 'gemini-4-hydrogen-tiered-high');
-    assert.equal(resolvedWorker.subagentModel, 'flash');
+    assert.equal(resolvedWorker.model, 'gemini-helium-tiered-xhigh');
+    assert.equal(resolvedWorker.subagentModel, 'pro');
 
     // Switch profile to antigravity-ultra (stores only pointer in ~/.config/agent-rig/config.json)
     useProfile('antigravity-ultra', { rigRoot: fakeRig, homeDir: fakeHome });
@@ -771,7 +781,7 @@ test('rig profile and rig model resolve inspect, switch, and set profile roles',
     assert.equal(existsSync(path.join(fakeHome, '.gemini/config/plugins/agent-rig/rules/AGENTS.md')), false);
     const hydratedWorker = readFileSync(path.join(fakeHome, '.gemini/config/plugins/agent-rig/agents/worker.md'), 'utf8');
     assert.match(hydratedWorker, /Profile: antigravity-ultra/);
-    assert.match(hydratedWorker, /Worker: gemini-4-hydrogen-tiered-high/);
+    assert.match(hydratedWorker, /Worker: gemini-helium-tiered-xhigh/);
 
     // Update role in profile -> copy-on-write forks built-in preset to pinned antigravity-custom
     setProfileRole('worker', 'claude-opus-5-5', { effort: 'medium', rigRoot: fakeRig, homeDir: fakeHome, harness: 'antigravity' });
@@ -782,7 +792,7 @@ test('rig profile and rig model resolve inspect, switch, and set profile roles',
     assert.equal(afterSet.effort, 'medium');
     // Built-in antigravity-ultra remains untouched
     const ultraWorker = resolveRoleModel('worker', { harness: 'antigravity', profileName: 'antigravity-ultra', rigRoot: fakeRig, homeDir: fakeHome });
-    assert.equal(ultraWorker.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(ultraWorker.model, 'gemini-helium-tiered-xhigh');
 
     const rehydratedWorker = readFileSync(path.join(fakeHome, '.gemini/config/plugins/agent-rig/agents/worker.md'), 'utf8');
     assert.match(rehydratedWorker, /Profile: antigravity-custom/);
@@ -827,7 +837,7 @@ test('rig profile and rig model resolve inspect, switch, and set profile roles',
     assert.equal(existsSync(path.join(fakeHome, '.config/agent-rig/config.json')), true);
     const migratedWorker = resolveRoleModel('worker', { harness: 'antigravity', rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(migratedWorker.profile, 'antigravity-pro');
-    assert.equal(migratedWorker.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(migratedWorker.model, 'gemini-helium-tiered-xhigh');
   } finally {
     rmSync(fakeRig, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
@@ -864,8 +874,8 @@ test('sandboxed model resolution falls back to harness-local config mirror when 
 
     const agyWorker = resolveRoleModel('worker', { harness: 'antigravity', rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(agyWorker.profile, 'antigravity-ultra');
-    assert.equal(agyWorker.model, 'gemini-4-hydrogen-tiered-high');
-    assert.equal(agyWorker.subagentModel, 'flash');
+    assert.equal(agyWorker.model, 'gemini-helium-tiered-xhigh');
+    assert.equal(agyWorker.subagentModel, 'pro');
 
     const claudeWorker = resolveRoleModel('worker', { harness: 'claude', rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(claudeWorker.profile, 'claude-max');
@@ -893,7 +903,7 @@ test('sandboxed model resolution falls back to harness-local config mirror when 
     );
     const canonicalWorker = resolveRoleModel('worker', { harness: 'antigravity', rigRoot: fakeRig, homeDir: fakeHome });
     assert.equal(canonicalWorker.profile, 'antigravity-pro');
-    assert.equal(canonicalWorker.model, 'gemini-4-hydrogen-tiered-high');
+    assert.equal(canonicalWorker.model, 'gemini-helium-tiered-xhigh');
   } finally {
     rmSync(fakeRig, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
@@ -1035,8 +1045,8 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
     // 1. Explicit --harness antigravity on initRepo
     initRepo(dir, { selfContained: true, worktrees: true, harness: 'antigravity', homeDir: fakeHome });
     const workerContent = readFileSync(path.join(dir, '.gemini/agents/worker.md'), 'utf8');
-    assert.match(workerContent, /model: flash/);
-    assert.match(workerContent, /gemini-4-hydrogen/);
+    assert.match(workerContent, /model: pro/);
+    assert.match(workerContent, /gemini-helium-tiered-xhigh/);
     assert.equal(workerContent.includes('claude-sonnet-5-5'), false);
 
     const verifierContent = readFileSync(path.join(dir, '.gemini/agents/verifier.md'), 'utf8');
@@ -1044,8 +1054,9 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
     assert.match(verifierContent, /gemini-4-hydrogen/);
 
     const dispatchContent = readFileSync(path.join(dir, '.gemini/skills/dispatch/SKILL.md'), 'utf8');
+    assert.match(dispatchContent, /subagent tier `pro` → `gemini-helium-tiered-xhigh`/);
     assert.match(dispatchContent, /subagent tier `flash` → `gemini-4-hydrogen-tiered-high`/);
-    assert.doesNotMatch(dispatchContent, /target `gemini-4-hydrogen`/);
+    assert.doesNotMatch(dispatchContent, /target `gemini-helium-tiered-xhigh`/);
 
     // Links inside self-contained repo retain relative repo structure and pass check-doc-links
     const checkLinks = runCheckDocs(dir);
@@ -1063,8 +1074,8 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
 
     updateRepo(dir, { homeDir: fakeHome }); // probes .gemini -> antigravity
     const probedWorker = readFileSync(path.join(dir, '.gemini/agents/worker.md'), 'utf8');
-    assert.match(probedWorker, /model: flash/);
-    assert.match(probedWorker, /gemini-4-hydrogen/);
+    assert.match(probedWorker, /model: pro/);
+    assert.match(probedWorker, /gemini-helium-tiered-xhigh/);
 
     // 4. CLI end-to-end init with --harness option
     const cliDir = mkdtempSync(path.join(tmpdir(), 'rig-cli-harness-'));
@@ -1084,8 +1095,8 @@ test('initRepo and updateRepo accept --harness and probe target repo harness', (
       });
       assert.equal(cliRes.status, 0, cliRes.stderr);
       const cliWorker = readFileSync(path.join(cliDir, '.gemini/agents/worker.md'), 'utf8');
-      assert.match(cliWorker, /model: flash/);
-      assert.match(cliWorker, /gemini-4-hydrogen/);
+      assert.match(cliWorker, /model: pro/);
+      assert.match(cliWorker, /gemini-helium-tiered-xhigh/);
     } finally {
       rmSync(cliDir, { recursive: true, force: true });
       rmSync(fakeCliHome, { recursive: true, force: true });
@@ -1731,6 +1742,7 @@ test('updateRepo and checkRepoPendingUpdates when dir === rigRoot refresh AGENTS
     assert.match(updatedAgents, /four canonical execution tiers/);
     assert.doesNotMatch(updatedAgents, /antigravity-pro/);
     assert.doesNotMatch(updatedAgents, /gemini-4-hydrogen/);
+    assert.doesNotMatch(updatedAgents, /gemini-helium/);
     assert.match(updatedAgents, /\(skills\/merge-to-main\/SKILL\.md\)/);
     assert.match(updatedAgents, /\(agents\/verifier\.md\)/);
     assert.match(updatedAgents, /\(rules\/ui-change-gate\.md\)/);

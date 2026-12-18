@@ -248,3 +248,22 @@ These were not random slips—four interacting `agent-rig` rules made "add an ov
   tests may override production defaults, never the reverse, and Workers must never replicate pre-existing shims found in surrounding code.
 - **Deliberately deferred cross-slice audits:**
   Broader cross-slice checks (accretion tripwires, Verifier debt radars, and a dedicated code-audit skill) are deferred until manual audits establish their signal-to-noise ratio without overloading light Verifier models.
+
+---
+
+## 14. Why Periodic Cross-Slice Code Audits (`/code-audit`) Complement Per-Diff Verifier Check 5
+
+Running a cold manual pilot audit on the same Java/Spring repository from Section 13 (seeded by a constructor reflection ratchet) surfaced legacy and cross-slice rot that per-diff verification cannot see:
+104 types with 202 extra test-only constructors, 90 of 102 `ObjectProvider.getIfAvailable()` calls targeting unconditionally registered beans, 11 divergent fallback paths (including an ADR-violating quorum/webhook bypass), 14 logic-bearing convenience constructors, 260+ test call sites constructing impossible configurations, 5 cross-slice duplication clusters, and a latent bug where cloning through a legacy constructor silently reset a new `takeoverCooldown` field.
+All 10 cleanup slices landed in six days, bringing both constructor ratchet allowlists to `Set.of()`, alongside a second source-scan ratchet for `getIfAvailable()`.
+
+Three empirical lessons from the pilot and the six-day cleanup shaped [`skills/code-audit/SKILL.md`](../skills/code-audit/SKILL.md):
+
+1. **The displacement effect:**
+   Immediately after the constructor ratchets hit zero, the same "production surface only tests use" defect resurfaced in its nearest unguarded shape (test-only method overloads and interface convenience overloads), requiring five piecemeal cleanup branches over four days.
+   Audits must sweep neighbouring shapes of a defect class even where no detector fired, and leave behind a mechanical guardrail for the dominant class so each run gets cheaper.
+2. **Untrusted lightweight dismissals & uncalibrated severity:**
+   `flash_lite` subagents falsely dismissed real findings as "legitimate", and the pilot initially over-labelled a latent bug as live while routing an obvious bug fix into `Needs a decision`.
+   Classification fan-out therefore runs in the `verifier` tier rather than `utility`, the `architect` re-verifies findings and spot-checks at least 2–3 dismissals per class, and behavioural findings carry traced `live` / `latent` / `dead in production` labels.
+3. **Rule-backed scope and clean git-stamp semantics:**
+   Requiring every finding to cite a written rule (routing uncited smells to `Candidate Rules`) prevents generic style nitpicking, while keeping a single `<!-- last-code-audit: YYYY-MM-DD commit=<short-sha> -->` stamp in [`docs/backlog.md`](backlog.md) (advanced only by complete full-ruleset Baseline and Incremental runs, with `wrap-up` suppressing greenfield nags until real merge/commit activity accumulates) avoids mutable post-commit path ledgers that conflict across parallel worktrees or diverge across clones.

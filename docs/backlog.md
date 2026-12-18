@@ -83,6 +83,10 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 - **Optional Playwright `browser-driver` plugin/skill:**
   Re-introduce the headless Playwright REPL skill only if Antigravity's native browser tools prove insufficient for deterministic geometry verification in real projects.
 
+- **Update Antigravity `flash` tier metadata once Google migrates `flash` to Gemini Helium:**
+  Empirical subagent probes on 2026-12-18 showed that Antigravity's `pro` tier upgraded to `gemini-helium-tiered-xhigh` while `flash` still resolves to `gemini-4-hydrogen-tiered-high`.
+  Update `templates/profiles.json` (`antigravity-pro` `verifier` model string and `models` catalog mappings) and `tests/cli.test.mjs` once a `flash` subagent probe confirms Antigravity has migrated `flash` to Gemini Helium.
+
 ## Not sanctioned
 <!-- Recorded so the idea is not forgotten, but explicitly out of scope unless priorities change. -->
 

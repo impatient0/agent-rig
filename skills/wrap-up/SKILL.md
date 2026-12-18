@@ -6,7 +6,8 @@ description: >-
   "finish session", or requests a session checkpoint. Verifies git/worktree
   cleanliness and test gates, routes undocumented decisions and deferred work
   directly on main to ADRs, docs/backlog.md, or AGENTS.md, re-tiers backlog
-  items for passive drift, and checks whether a cold-session /doc-audit is due.
+  items for passive drift, and checks whether a cold-session /doc-audit or
+  /code-audit is due.
 ---
 
 # End-of-Session Checkpoint (`wrap-up`)
@@ -83,14 +84,23 @@ Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/inde
 
 ---
 
-## Step 4 — Check `last-doc-audit` Freshness & Triage Closing Summary
+## Step 4 — Check Audit Freshness & Triage Closing Summary
 
 1. **Inspect the `doc-audit` tracking stamp in [`docs/backlog.md`](../../docs/backlog.md):**
    Read `<!-- last-doc-audit: YYYY-MM-DD commit=<short-sha> -->` at the top of [`docs/backlog.md`](../../docs/backlog.md) and check how many days and commits (`git rev-list --count <short-sha>..HEAD`) have elapsed since the last full documentation audit.
    - If the stamp is missing, the commit SHA is placeholder `0000000`, more than **14 days** have elapsed, or more than **20 commits** have landed since `<short-sha>`, add a reminder in the report prompting the user to run `/doc-audit` ([`skills/doc-audit/SKILL.md`](../doc-audit/SKILL.md)) **in a fresh, clean session**.
    - **Never offer or attempt to execute `doc-audit` inside the current session**;
      only notify the user in the report so they can invoke it in a clean context window.
-2. **Present the closing summary separating:**
+2. **Inspect the `code-audit` tracking stamp in [`docs/backlog.md`](../../docs/backlog.md):**
+   Read `<!-- last-code-audit: YYYY-MM-DD commit=<short-sha> -->` at the top of [`docs/backlog.md`](../../docs/backlog.md) and check elapsed days, merged branches (`git rev-list --count --merges <short-sha>..HEAD`), and total commits (`git rev-list --count <short-sha>..HEAD`), using repository totals (`HEAD`) when the stamp is missing or placeholder `0000000`.
+   - Flag `/code-audit` ([`skills/code-audit/SKILL.md`](../code-audit/SKILL.md)) as **DUE** (in a fresh, clean session) when:
+     - a non-placeholder stamp is present and at least **8 merged branches**, **40 commits**, or **30 days** have elapsed since `<short-sha>`;
+     - the stamp is missing or placeholder `0000000` **and** the repository has crossed the baseline activity threshold (at least **8 merged branches** or **40 commits** total—otherwise report `NOT YET DUE` so brand-new repositories are not nagged before real code exists);
+     - or the current session added or tightened a code invariant under `# Project Context` in `AGENTS.md` (prompting a single-rule baseline restricted to that invariant).
+   - If **both** `/doc-audit` and `/code-audit` are due, recommend running `/doc-audit` first so ADRs and [`docs/backlog.md`](../../docs/backlog.md) are clean before `/code-audit` audits against them.
+   - **Never offer or attempt to execute `code-audit` inside the current session**;
+     only notify the user in the report so they can invoke it in a clean context window.
+3. **Present the closing summary separating:**
    - **Finish now (< 2 minutes):**
      Uncommitted changes, missing doc links, or unmerged worktree branches ready for [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md).
    - **Recorded & safe to defer:**
@@ -110,6 +120,7 @@ Return an end-of-session wrap-up report using this exact structure:
 - **Active Worktrees:** <count> active (<paths or none>)
 - **Test & Doc Gate:** PASS | FAIL
 - **Doc Audit Status:** UP TO DATE (<days>d, <commits> commits since <sha>) | DUE — run `/doc-audit` in a clean session (<days>d, <commits> commits since <sha>)
+- **Code Audit Status:** UP TO DATE (<days>d, <merges> merges, <commits> commits since <sha>) | NOT YET DUE (no baseline yet; <merges> merges, <commits> commits) | DUE — run `/code-audit` in a clean session (<reason>; if Doc Audit is also DUE, run `/doc-audit` first)
 
 ### Routed Session Knowledge
 - **ADRs Created / Updated:** None (or `docs/adr/<file>.md — <summary>`)

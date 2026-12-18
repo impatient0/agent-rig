@@ -169,8 +169,9 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
   - [`skills/ground/SKILL.md`](skills/ground/SKILL.md) — Interactive 2–4 slice milestone and backlog grounding (`Open Decisions = 0`, anti-anchoring trade-off framing, structural Gear 1 vs. Gear 2 routing, and clean handoff to `dispatch`)
   - [`skills/handoff/SKILL.md`](skills/handoff/SKILL.md) — Clean-trunk fresh-session handoff flushing settled decisions and rejected alternatives to `main` and emitting a lean, pointer-first starter prompt for Gear 2, Gear 1, or cross-repo targets
   - [`skills/dispatch/SKILL.md`](skills/dispatch/SKILL.md) — Triage → Isolated Worker → Cold Verifier execution pipeline
-  - [`skills/wrap-up/SKILL.md`](skills/wrap-up/SKILL.md) — End-of-session checkpoint, direct backlog tiering, passive drift reconciliation, and `doc-audit` freshness check
+  - [`skills/wrap-up/SKILL.md`](skills/wrap-up/SKILL.md) — End-of-session checkpoint, direct backlog tiering, passive drift reconciliation, and `doc-audit` / `code-audit` freshness checks
   - [`skills/doc-audit/SKILL.md`](skills/doc-audit/SKILL.md) — Token-budget, duplication, and code-grounding audit for Markdown docs and [`docs/backlog.md`](docs/backlog.md)
+  - [`skills/code-audit/SKILL.md`](skills/code-audit/SKILL.md) — Cold-session, read-only cross-slice code audit against written rules proposing mechanical guardrails and dispatchable cleanup slices
   - [`skills/rig-onboard/SKILL.md`](skills/rig-onboard/SKILL.md) — Legacy repository onboarding workflow eliminating dual-convention state
   - [`skills/rig-update/SKILL.md`](skills/rig-update/SKILL.md) — Global harness and clean-trunk repository asset update and verification procedure
   - [`skills/merge-to-main/SKILL.md`](skills/merge-to-main/SKILL.md) — Safe worktree-to-`main` merge procedure in the root checkout

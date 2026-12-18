@@ -10,6 +10,7 @@ const CORE_SKILLS = [
   'handoff',
   'dispatch',
   'doc-audit',
+  'code-audit',
   'wrap-up',
   'rig-onboard',
   'rig-update',
@@ -96,4 +97,27 @@ test('handoff skill enforces clean-main persistence flush, scoped/parallel safet
   assert.match(handoff, /Explicitly Ruled Out \/ Do Not/);
   assert.match(handoff, /Cross-Repo Target Rule/);
   assert.match(handoff, /### Handoff Audit/);
+});
+
+test('code-audit skill enforces rule-backed findings, bidirectional verification, guardrails, and stamp invariant', () => {
+  const codeAudit = readFileSync(path.join(REPO_ROOT, 'skills/code-audit/SKILL.md'), 'utf8');
+  assert.match(codeAudit, /No rule, no finding/i);
+  assert.match(codeAudit, /Candidate Rules/);
+  assert.match(codeAudit, /Leave a guardrail behind/i);
+  assert.match(codeAudit, /Spot-check at least \*\*2–3 subagent dismissals/i);
+  assert.match(codeAudit, /\{\{SUBAGENT_MODEL_VERIFIER\}\}/);
+  assert.match(codeAudit, /live:/i);
+  assert.match(codeAudit, /latent:/i);
+  assert.match(codeAudit, /dead in production:/i);
+  assert.match(codeAudit, /last-code-audit/);
+  assert.match(codeAudit, /Stamp Invariant/);
+
+  const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
+  assert.match(wrapUp, /last-code-audit/);
+  assert.match(wrapUp, /Code Audit Status:/);
+  assert.match(wrapUp, /NOT YET DUE/);
+  assert.match(wrapUp, /run `\/doc-audit` first/i);
+
+  const backlogTemplate = readFileSync(path.join(REPO_ROOT, 'templates/docs/backlog.md'), 'utf8');
+  assert.match(backlogTemplate, /<!-- last-code-audit: YYYY-MM-DD commit=0000000 -->/);
 });

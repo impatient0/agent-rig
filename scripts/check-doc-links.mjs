@@ -61,11 +61,11 @@ export function parseDocFrontmatter(content) {
     if (!keyMatch) continue;
     const key = keyMatch[1];
     let val = keyMatch[2].trim();
-    if (/^true\b/i.test(val)) {
+    if (/^true$/i.test(val)) {
       result[key] = true;
       continue;
     }
-    if (/^false\b/i.test(val)) {
+    if (/^false$/i.test(val)) {
       result[key] = false;
       continue;
     }
@@ -128,7 +128,6 @@ export function isEphemeralDoc(filePath, content) {
   if (typeof content === 'string') {
     const fm = parseDocFrontmatter(content);
     if (fm.ephemeral === true) return true;
-    if (/^---\n[\s\S]*?\bephemeral:\s*true\b[\s\S]*?\n---/m.test(content)) return true;
     if (/<!--\s*ephemeral\s*-->/i.test(content)) return true;
     if (/delete this file (?:when|after|once)\b/i.test(content)) return true;
   }
@@ -177,57 +176,52 @@ export function findCollectionDirs(docsDir) {
   return results;
 }
 
-export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.cwd()) {
-  const absCollectionDir = path.isAbsolute(collectionDir) ? collectionDir : path.resolve(repoRoot, collectionDir);
-  if (!existsSync(absCollectionDir)) return '';
+function buildDocIndexItem(content, relPath, fallbackTitle) {
+  const fm = parseDocFrontmatter(content);
+  const h1Match = content.match(/^\s*#\s+(.+)$/m);
+  const title = h1Match ? h1Match[1].trim() : fallbackTitle;
+  return {
+    relPath,
+    title,
+    statusTag: null,
+    description: fm.description || null,
+  };
+}
+
+function buildIndexBlockForDir(rootDir, repoRoot, { linkPrefix = '', excludeRootReadme = false } = {}) {
+  if (!existsSync(rootDir)) return '';
   try {
-    if (!statSync(absCollectionDir).isDirectory()) return '';
+    if (!statSync(rootDir).isDirectory()) return '';
   } catch {
     return '';
   }
 
+  const joinLink = (...segments) => (linkPrefix ? [linkPrefix, ...segments] : segments).join('/').replace(/\\/g, '/');
   const items = [];
 
-  // 1. Immediate markdown files in collectionDir (excluding README.md)
+  // 1. Immediate markdown files in rootDir
   try {
-    const topFiles = readdirSync(absCollectionDir)
-      .filter((f) => f.endsWith('.md') && f !== 'README.md' && statSync(path.join(absCollectionDir, f)).isFile())
+    const topFiles = readdirSync(rootDir)
+      .filter((f) => f.endsWith('.md') && (!excludeRootReadme || f !== 'README.md') && statSync(path.join(rootDir, f)).isFile())
       .sort();
     for (const f of topFiles) {
-      const fullPath = path.join(absCollectionDir, f);
+      const fullPath = path.join(rootDir, f);
       const content = readFileSync(fullPath, 'utf8');
       const relForEphemeral = path.relative(repoRoot, fullPath).replace(/\\/g, '/');
       if (isEphemeralDoc(relForEphemeral, content)) continue;
-      const fm = parseDocFrontmatter(content);
-      const h1Match = content.match(/^\s*#\s+(.+)$/m);
-      const title = h1Match ? h1Match[1].trim() : f;
-      items.push({
-        relPath: f,
-        title,
-        statusTag: null,
-        description: fm.description || null,
-      });
+      items.push(buildDocIndexItem(content, joinLink(f), f));
     }
   } catch {
     // ignore
   }
 
   // 2. ADR files in adr/ if present
-  const adrDir = path.join(absCollectionDir, 'adr');
+  const adrDir = path.join(rootDir, 'adr');
   if (existsSync(adrDir)) {
     if (isCollectionDir(adrDir)) {
       try {
-        const readmePath = path.join(adrDir, 'README.md');
-        const content = readFileSync(readmePath, 'utf8');
-        const fm = parseDocFrontmatter(content);
-        const h1Match = content.match(/^\s*#\s+(.+)$/m);
-        const title = h1Match ? h1Match[1].trim() : 'adr';
-        items.push({
-          relPath: 'adr/README.md',
-          title,
-          statusTag: null,
-          description: fm.description || null,
-        });
+        const content = readFileSync(path.join(adrDir, 'README.md'), 'utf8');
+        items.push(buildDocIndexItem(content, joinLink('adr', 'README.md'), 'adr'));
       } catch {
         // ignore
       }
@@ -240,7 +234,7 @@ export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.
           const fullPath = path.join(adrDir, f);
           const { title, statusTag, description = null } = parseAdrStatus(fullPath) || {};
           items.push({
-            relPath: `adr/${f}`,
+            relPath: joinLink('adr', f),
             title: title || f,
             statusTag: statusTag || null,
             description: description || null,
@@ -252,30 +246,20 @@ export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.
     }
   }
 
-  // 3. Subdirectories in collectionDir (excluding epics and adr)
+  // 3. Other permanent subdirectories (excluding epics and adr)
   try {
-    const subEntries = readdirSync(absCollectionDir)
+    const subEntries = readdirSync(rootDir)
       .filter((entry) => {
         if (entry === 'adr' || entry === 'epics') return false;
-        const subPath = path.join(absCollectionDir, entry);
-        return statSync(subPath).isDirectory();
+        return statSync(path.join(rootDir, entry)).isDirectory();
       })
       .sort();
 
-    function walkColSubdir(subRel) {
-      const subDir = path.join(absCollectionDir, subRel);
+    function walkSubdir(subRel) {
+      const subDir = path.join(rootDir, subRel);
       if (isCollectionDir(subDir)) {
-        const readmePath = path.join(subDir, 'README.md');
-        const content = readFileSync(readmePath, 'utf8');
-        const fm = parseDocFrontmatter(content);
-        const h1Match = content.match(/^\s*#\s+(.+)$/m);
-        const title = h1Match ? h1Match[1].trim() : path.basename(subDir);
-        items.push({
-          relPath: path.join(subRel, 'README.md').replace(/\\/g, '/'),
-          title,
-          statusTag: null,
-          description: fm.description || null,
-        });
+        const content = readFileSync(path.join(subDir, 'README.md'), 'utf8');
+        items.push(buildDocIndexItem(content, joinLink(subRel.replace(/\\/g, '/'), 'README.md'), path.basename(subDir)));
         return;
       }
       for (const entry of readdirSync(subDir).sort()) {
@@ -283,21 +267,18 @@ export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.
         const rel = path.join(subRel, entry).replace(/\\/g, '/');
         const st = statSync(fullPath);
         if (st.isDirectory()) {
-          walkColSubdir(rel);
+          walkSubdir(rel);
         } else if (st.isFile() && entry.endsWith('.md')) {
           const content = readFileSync(fullPath, 'utf8');
           const relForEphemeral = path.relative(repoRoot, fullPath).replace(/\\/g, '/');
           if (isEphemeralDoc(relForEphemeral, content)) continue;
-          const fm = parseDocFrontmatter(content);
-          const h1Match = content.match(/^\s*#\s+(.+)$/m);
-          const title = h1Match ? h1Match[1].trim() : entry;
-          items.push({ relPath: rel, title, statusTag: null, description: fm.description || null });
+          items.push(buildDocIndexItem(content, joinLink(rel), entry));
         }
       }
     }
 
     for (const sub of subEntries) {
-      walkColSubdir(sub);
+      walkSubdir(sub);
     }
   } catch {
     // ignore
@@ -320,6 +301,11 @@ export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.
   return lines.join('\n');
 }
 
+export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.cwd()) {
+  const absCollectionDir = path.isAbsolute(collectionDir) ? collectionDir : path.resolve(repoRoot, collectionDir);
+  return buildIndexBlockForDir(absCollectionDir, repoRoot, { excludeRootReadme: true });
+}
+
 export function buildDocsIndexBlock(repoRoot = process.cwd(), targetCollectionRel = null) {
   if (targetCollectionRel) {
     const colDir = path.isAbsolute(targetCollectionRel)
@@ -327,130 +313,7 @@ export function buildDocsIndexBlock(repoRoot = process.cwd(), targetCollectionRe
       : path.resolve(repoRoot, targetCollectionRel);
     return buildCollectionDocsIndexBlock(colDir, repoRoot);
   }
-
-  const docsDir = path.join(repoRoot, 'docs');
-  if (!existsSync(docsDir)) return '';
-  try {
-    if (!statSync(docsDir).isDirectory()) return '';
-  } catch {
-    return '';
-  }
-
-  const items = [];
-
-  // 1. Top-level markdown files in docs
-  try {
-    const topFiles = readdirSync(docsDir)
-      .filter((f) => f.endsWith('.md') && statSync(path.join(docsDir, f)).isFile())
-      .sort();
-    for (const f of topFiles) {
-      const fullPath = path.join(docsDir, f);
-      const content = readFileSync(fullPath, 'utf8');
-      if (isEphemeralDoc(`docs/${f}`, content)) continue;
-      const fm = parseDocFrontmatter(content);
-      const h1Match = content.match(/^\s*#\s+(.+)$/m);
-      const title = h1Match ? h1Match[1].trim() : f;
-      items.push({ relPath: `docs/${f}`, title, statusTag: null, description: fm.description || null });
-    }
-  } catch {
-    // ignore
-  }
-
-  // 2. ADR files in docs/adr
-  const adrDir = path.join(docsDir, 'adr');
-  if (existsSync(adrDir)) {
-    if (isCollectionDir(adrDir)) {
-      try {
-        const readmePath = path.join(adrDir, 'README.md');
-        const content = readFileSync(readmePath, 'utf8');
-        const fm = parseDocFrontmatter(content);
-        const h1Match = content.match(/^\s*#\s+(.+)$/m);
-        const title = h1Match ? h1Match[1].trim() : 'adr';
-        items.push({ relPath: 'docs/adr/README.md', title, statusTag: null, description: fm.description || null });
-      } catch {
-        // ignore
-      }
-    } else {
-      try {
-        const adrFiles = readdirSync(adrDir)
-          .filter((f) => f.endsWith('.md') && statSync(path.join(adrDir, f)).isFile())
-          .sort();
-        for (const f of adrFiles) {
-          const fullPath = path.join(adrDir, f);
-          const { title, statusTag, description = null } = parseAdrStatus(fullPath) || {};
-          items.push({ relPath: `docs/adr/${f}`, title: title || f, statusTag: statusTag || null, description: description || null });
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  // 3. Other permanent subdirectories under docs/ (excluding epics and adr)
-  try {
-    const subEntries = readdirSync(docsDir)
-      .filter((entry) => {
-        if (entry === 'adr' || entry === 'epics') return false;
-        const subPath = path.join(docsDir, entry);
-        return statSync(subPath).isDirectory();
-      })
-      .sort();
-
-    function walkSubdir(subRel) {
-      const subDir = path.join(repoRoot, subRel);
-      if (isCollectionDir(subDir)) {
-        const readmePath = path.join(subDir, 'README.md');
-        const content = readFileSync(readmePath, 'utf8');
-        const fm = parseDocFrontmatter(content);
-        const h1Match = content.match(/^\s*#\s+(.+)$/m);
-        const title = h1Match ? h1Match[1].trim() : path.basename(subDir);
-        items.push({
-          relPath: path.join(subRel, 'README.md').replace(/\\/g, '/'),
-          title,
-          statusTag: null,
-          description: fm.description || null,
-        });
-        return;
-      }
-      for (const entry of readdirSync(subDir).sort()) {
-        const fullPath = path.join(subDir, entry);
-        const rel = path.join(subRel, entry).replace(/\\/g, '/');
-        const st = statSync(fullPath);
-        if (st.isDirectory()) {
-          walkSubdir(rel);
-        } else if (st.isFile() && entry.endsWith('.md')) {
-          const content = readFileSync(fullPath, 'utf8');
-          if (isEphemeralDoc(rel, content)) continue;
-          const fm = parseDocFrontmatter(content);
-          const h1Match = content.match(/^\s*#\s+(.+)$/m);
-          const title = h1Match ? h1Match[1].trim() : entry;
-          items.push({ relPath: rel, title, statusTag: null, description: fm.description || null });
-        }
-      }
-    }
-
-    for (const sub of subEntries) {
-      walkSubdir(`docs/${sub}`);
-    }
-  } catch {
-    // ignore
-  }
-
-  if (items.length === 0) return '';
-
-  const lines = [
-    MANAGED_DOCS_START,
-    MANAGED_DOCS_HEADER,
-    '## Documentation Index',
-    '',
-  ];
-  for (const item of items) {
-    const tag = item.statusTag ? ` (${item.statusTag})` : '';
-    const desc = item.description ? ` — ${item.description}` : '';
-    lines.push(`- [\`${item.relPath}\`](${item.relPath}) — ${item.title}${tag}${desc}`);
-  }
-  lines.push(MANAGED_DOCS_END);
-  return lines.join('\n');
+  return buildIndexBlockForDir(path.join(repoRoot, 'docs'), repoRoot, { linkPrefix: 'docs' });
 }
 
 export function updateDocManagedDocsBlock(content, newBlock) {
@@ -484,18 +347,33 @@ export function extractManagedDocsBlock(content) {
 export function mergeManagedAgentsFile(existingContent, managedBlock, defaultProjectContext = '', docsIndexBlock = undefined) {
   const normRules = managedBlock ? managedBlock.trim() : '';
 
-  // 1. Extract rules block if present
+  // 1. Extract rules block and keep preamble separate from user context
   const { hasBlock: hasRules, before: beforeRules, after: afterRules } = extractManagedAgentsBlock(existingContent || '');
-  let remainder = hasRules
-    ? (beforeRules.trim() ? beforeRules.trim() + '\n\n' : '') + afterRules.trim()
-    : (existingContent || '').trim();
+  let preamble = '';
+  let hasDocs = false;
+  let existingDocsBlock = null;
+  let userContext = '';
 
-  // 2. Extract docs index block from remainder if present
-  const { hasBlock: hasDocs, before: beforeDocs, after: afterDocs, block: existingDocsBlock } = extractManagedDocsBlock(remainder);
-  let userContext = hasDocs
-    ? (beforeDocs.trim() ? beforeDocs.trim() + '\n\n' : '') + afterDocs.trim()
-    : remainder;
-  userContext = userContext.trim();
+  // 2. Extract docs index block from outside the rules block
+  if (hasRules) {
+    const beforeDocsInfo = extractManagedDocsBlock(beforeRules);
+    preamble = beforeDocsInfo.hasBlock
+      ? [beforeDocsInfo.before.trim(), beforeDocsInfo.after.trim()].filter(Boolean).join('\n\n')
+      : beforeRules.trim();
+    const afterDocsInfo = extractManagedDocsBlock(afterRules);
+    hasDocs = beforeDocsInfo.hasBlock || afterDocsInfo.hasBlock;
+    existingDocsBlock = afterDocsInfo.hasBlock ? afterDocsInfo.block : beforeDocsInfo.block;
+    userContext = afterDocsInfo.hasBlock
+      ? [afterDocsInfo.before.trim(), afterDocsInfo.after.trim()].filter(Boolean).join('\n\n')
+      : afterRules.trim();
+  } else {
+    const docsInfo = extractManagedDocsBlock(existingContent || '');
+    hasDocs = docsInfo.hasBlock;
+    existingDocsBlock = docsInfo.block;
+    userContext = docsInfo.hasBlock
+      ? [docsInfo.before.trim(), docsInfo.after.trim()].filter(Boolean).join('\n\n')
+      : (existingContent || '').trim();
+  }
 
   if (!userContext && defaultProjectContext) {
     userContext = defaultProjectContext.trim();
@@ -511,7 +389,7 @@ export function mergeManagedAgentsFile(existingContent, managedBlock, defaultPro
 
   // 4. Assemble in canonical order
   const parts = [];
-  if (hasRules && beforeRules.trim()) parts.push(beforeRules.trim());
+  if (preamble) parts.push(preamble);
   if (normRules) parts.push(normRules);
   if (effectiveDocs) parts.push(effectiveDocs);
   if (userContext) parts.push(userContext);
@@ -533,6 +411,7 @@ const DEFAULTS = {
     '.claude/rules',
     '.agents/skills',
     '.agents/rules',
+    'templates',
   ],
   codeRoots: ['src', 'lib', 'app', 'pkg', 'cmd', 'internal', 'public', 'scripts', 'hooks', 'tests', 'test', 'bin'],
   repoPathPrefixes: [
@@ -629,6 +508,15 @@ export function slugify(headingText) {
     .replace(/ /g, '-');
 }
 
+function findFrontmatterEndLine(lines) {
+  if (lines.length < 2) return -1;
+  if (lines[0].replace(/^\uFEFF/, '').replace(/\r$/, '') !== '---') return -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].replace(/\r$/, '') === '---') return i;
+  }
+  return -1;
+}
+
 function parseDoc(file, cfg = DEFAULTS) {
   const lines = readFileSync(file, 'utf8').split('\n');
   const slugs = new Set();
@@ -640,24 +528,29 @@ function parseDoc(file, cfg = DEFAULTS) {
 
   const prefixAlt = (cfg?.repoPathPrefixes ?? DEFAULTS.repoPathPrefixes).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const repoPathRe = new RegExp(`^(?:${prefixAlt})\\/\\S+$`);
-  const docPrefixRe = /^(?:docs|skills|rules|\.claude|\.agents)\//;
+  const docPrefixRe = /^(?:docs|skills|agents|rules|\.claude|\.agents)\//;
 
+  const frontmatterEnd = findFrontmatterEndLine(lines);
   let inFence = false;
   let inManagedBlock = false;
   let currentHeading = null;
   for (let i = 0; i < lines.length; i++) {
+    if (i <= frontmatterEnd) continue;
     const line = lines[i];
-    if (line.includes('<!-- AGENT-RIG:START -->') || line.includes('<!-- AGENT-RIG:DOCS:START -->')) {
-      inManagedBlock = true;
-    }
-    if (line.includes('<!-- AGENT-RIG:END -->') || line.includes('<!-- AGENT-RIG:DOCS:END -->')) {
-      inManagedBlock = false;
-    }
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       continue;
     }
     if (inFence) continue;
+    const trimmed = line.trim();
+    if (trimmed === MANAGED_AGENTS_START || trimmed === MANAGED_DOCS_START) {
+      inManagedBlock = true;
+      continue;
+    }
+    if (trimmed === MANAGED_AGENTS_END || trimmed === MANAGED_DOCS_END) {
+      inManagedBlock = false;
+      continue;
+    }
 
     const h = /^\s*#{1,6}\s+(.+?)\s*$/.exec(line);
     if (h) {
@@ -923,7 +816,9 @@ export function runCli(argv = process.argv.slice(2)) {
   }
 
   for (const file of parsed.keys()) {
-    if (file === 'README.md') continue;
+    // Starter templates under templates/ are copied into target repos on demand, so
+    // validate their internal links/refs without requiring reachability from AGENTS.md.
+    if (file === 'README.md' || file.startsWith(`templates${path.sep}`)) continue;
     if (!reachable.has(file)) {
       errors.push(`${file}: orphan — not reachable from AGENTS.md, CLAUDE.md, any SKILL.md, or rules/`);
     }
@@ -952,7 +847,7 @@ export function runCli(argv = process.argv.slice(2)) {
   }
 
   const codeFiles = CFG.codeRoots.flatMap((r) => walkCode(r));
-  const DOC_REF_RE = /\b((?:docs|skills|rules|\.claude|\.agents)\/[A-Za-z0-9_./*-]+?\.md)(?:#([A-Za-z0-9_-]+))?(?![A-Za-z0-9_/-])/g;
+  const DOC_REF_RE = /\b((?:docs|skills|agents|rules|\.claude|\.agents)\/[A-Za-z0-9_./*-]+?\.md)(?:#([A-Za-z0-9_-]+))?(?![A-Za-z0-9_/-])/g;
 
   for (const file of codeFiles) {
     const lines = readFileSync(file, 'utf8').split('\n');

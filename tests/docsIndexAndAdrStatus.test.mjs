@@ -8,9 +8,12 @@ import {
   RIG_ROOT,
   MANAGED_DOCS_START,
   MANAGED_DOCS_END,
+  parseDocFrontmatter,
   parseAdrStatus,
   isEphemeralDoc,
   buildDocsIndexBlock,
+  buildCollectionDocsIndexBlock,
+  extractManagedAgentsBlock,
   extractManagedDocsBlock,
   mergeManagedAgentsFile,
   initRepo,
@@ -90,6 +93,46 @@ test('isEphemeralDoc recognizes ephemeral paths and markers', () => {
   assert.equal(isEphemeralDoc('docs/cleanup.md', '# Cleanup\nDelete this file when slice 3 is merged.\n'), true); // check-doc-links:ignore
   assert.equal(isEphemeralDoc('docs/backlog.md', '# Backlog\n'), false);
   assert.equal(isEphemeralDoc('docs/adr/0001-init.md', '# ADR 0001\n'), false); // check-doc-links:ignore
+  // Body horizontal rules surrounding text mentioning ephemeral: true must not trigger frontmatter detection
+  assert.equal(
+    isEphemeralDoc('docs/guide.md', '# Guide\n\n---\n\nAdd `ephemeral: true` in frontmatter.\n\n---\n'), // check-doc-links:ignore
+    false,
+  );
+  assert.equal(
+    isEphemeralDoc('docs/guide.md', '# Guide\n\n---\nephemeral: true\n---\n'), // check-doc-links:ignore
+    false,
+  );
+  assert.equal(
+    isEphemeralDoc('docs/temp-crlf.md', '\uFEFF---\r\nephemeral: true\r\n---\r\n# Temp\r\n'), // check-doc-links:ignore
+    true,
+  );
+});
+
+test('parseDocFrontmatter preserves True/False-prefixed unquoted strings and only coerces exact booleans', () => {
+  const fm = [
+    '---',
+    'description: True story about caching in distributed systems.',
+    'summary: False positive rate dropped after tuning.',
+    'flag_slug: true-ish',
+    'other_slug: false-alarm',
+    'collection: true',
+    'ephemeral: False',
+    'quoted_true: "true"',
+    "quoted_false: 'false'",
+    '---',
+    '# Title',
+  ].join('\n');
+
+  assert.deepEqual(parseDocFrontmatter(fm), {
+    description: 'True story about caching in distributed systems.',
+    summary: 'False positive rate dropped after tuning.',
+    flag_slug: 'true-ish',
+    other_slug: 'false-alarm',
+    collection: true,
+    ephemeral: false,
+    quoted_true: 'true',
+    quoted_false: 'false',
+  });
 });
 
 test('buildDocsIndexBlock scans docs and adrs and formats documentation index', () => {
@@ -147,6 +190,53 @@ test('mergeManagedAgentsFile merges rules, docs index, and user project context 
   assert.equal(removed, `${rules}\n\n${ctx}\n`);
 });
 
+test('mergeManagedAgentsFile emits preamble above AGENT-RIG:START exactly once', () => {
+  const preamble = '<!-- File header -->';
+  const rules = '<!-- AGENT-RIG:START -->\nRules\n<!-- AGENT-RIG:END -->';
+  const newRules = '<!-- AGENT-RIG:START -->\nUpdated Rules\n<!-- AGENT-RIG:END -->';
+  const docs = '<!-- AGENT-RIG:DOCS:START -->\nDocs\n<!-- AGENT-RIG:DOCS:END -->';
+  const newDocs = '<!-- AGENT-RIG:DOCS:START -->\nUpdated Docs\n<!-- AGENT-RIG:DOCS:END -->';
+  const ctx = '# Project Context\n\nCustom user context.';
+
+  // Standard order: preamble -> rules -> docs -> context
+  const withPreamble = `${preamble}\n\n${rules}\n\n${docs}\n\n${ctx}\n`;
+  const updated = mergeManagedAgentsFile(withPreamble, newRules, '', newDocs);
+  assert.equal(updated, `${preamble}\n\n${newRules}\n\n${newDocs}\n\n${ctx}\n`);
+  assert.equal(updated.split(preamble).length - 1, 1);
+
+  // Without existing docs block, preserving preamble and filling default context
+  const preambleAndRulesOnly = `${preamble}\n\n${rules}\n`;
+  const withDefaultCtx = mergeManagedAgentsFile(preambleAndRulesOnly, newRules, ctx, newDocs);
+  assert.equal(withDefaultCtx, `${preamble}\n\n${newRules}\n\n${newDocs}\n\n${ctx}\n`);
+  assert.equal(withDefaultCtx.split(preamble).length - 1, 1);
+
+  // Docs block positioned before rules block is canonicalized without duplicating preamble
+  const docsBeforeRules = `${preamble}\n\n${docs}\n\n${rules}\n\n${ctx}\n`;
+  const canonicalized = mergeManagedAgentsFile(docsBeforeRules, newRules);
+  assert.equal(canonicalized, `${preamble}\n\n${newRules}\n\n${docs}\n\n${ctx}\n`);
+  assert.equal(canonicalized.split(preamble).length - 1, 1);
+});
+
+test('buildDocsIndexBlock targetCollectionRel delegates to buildCollectionDocsIndexBlock', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'build-docs-delegate-'));
+  try {
+    mkdirSync(path.join(dir, 'docs', 'guides'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'docs', 'guides', 'README.md'),
+      '---\ncollection: true\ndescription: Guides.\n---\n\n# Guides\n',
+    );
+    writeFileSync(path.join(dir, 'docs', 'guides', 'start.md'), '# Start\n');
+
+    const colBlock = buildCollectionDocsIndexBlock(path.join(dir, 'docs', 'guides'), dir);
+    const delegatedBlock = buildDocsIndexBlock(dir, 'docs/guides');
+    assert.equal(delegatedBlock, colBlock);
+    assert.ok(colBlock.includes('- [`start.md`](start.md) — Start'));
+    assert.equal(colBlock.includes('README.md'), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('initRepo scaffolds AGENTS.md with documentation index and does not scaffold README.md', () => {
   const { dir, git, cleanup } = makeGitRepo('init-docs-index-');
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'init-docs-home-'));
@@ -161,8 +251,10 @@ test('initRepo scaffolds AGENTS.md with documentation index and does not scaffol
 
     // Verify AGENTS.md contains both managed blocks
     const agentsText = readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
-    const { hasBlock: hasRules } = extractManagedDocsBlock(agentsText);
+    const { hasBlock: hasRules, block: rulesBlock } = extractManagedAgentsBlock(agentsText);
     const { hasBlock: hasDocs, block: docsBlock } = extractManagedDocsBlock(agentsText);
+    assert.ok(hasRules);
+    assert.ok(rulesBlock.includes('<!-- AGENT-RIG:START -->'));
     assert.ok(hasDocs);
     assert.ok(docsBlock.includes('docs/backlog.md'));
     assert.ok(docsBlock.includes('docs/adr/0001-record-architecture-decisions.md'));
@@ -238,7 +330,10 @@ test('pre-commit hook refuses modified AGENT-RIG:DOCS block unless matching cano
       '# ADR 0002: Another Decision\n\n## Status\n\nAccepted.\n',
     );
     const expected = buildDocsIndexBlock(dir);
-    const validUpdate = mergeManagedAgentsFile(currentAgents, undefined, '', expected);
+    const { block: currentRulesBlock } = extractManagedAgentsBlock(currentAgents);
+    assert.ok(currentRulesBlock);
+    const validUpdate = mergeManagedAgentsFile(currentAgents, currentRulesBlock, '', expected);
+    assert.ok(validUpdate.includes(currentRulesBlock));
     writeFileSync(agentsPath, validUpdate, 'utf8');
     git('add', 'AGENTS.md', 'docs/adr/0002-another.md');
 

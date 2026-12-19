@@ -155,6 +155,10 @@ Every Markdown file in a rigged repository follows two mechanical invariants enf
 - **Active backlog** — [`docs/backlog.md`](docs/backlog.md)
 - **Self-update cadence (deliberately unattached)** — Keep `agent-rig` unregistered from `state.json` (`initializedRepos`) so self-updates stay explicit;
   after merging changes into `main`, run `rig update --repo .` (syncs global harness assets and re-hydrates `AGENTS.md` from [`rules/AGENTS.md`](rules/AGENTS.md) if needed), then push `main`, running `rig update --all` afterward only when requested by the user.
+- **Code and test hygiene guardrails:**
+  - Always call `lstatSync` (never `statSync`) before checking `.isSymbolicLink()`.
+  - Parse CLI positionals in `bin/rig.mjs` through a shared option-aware helper (never raw `args.find`), and traverse shell segments across `hooks/guard-*.mjs` through shared `hooks/lib/shell-parser.mjs` helpers with `~` expansion and scoped `(...)` subshell `cwd`.
+  - Restrict helper duplication under `scripts/` strictly to standalone-vendored linters (`scripts/check-doc-links.mjs`, `scripts/reflow-docs.mjs`), and require at least one stdin-to-stdout subprocess test per harness schema for every `hooks/guard-*.mjs` script.
 
 ---
 

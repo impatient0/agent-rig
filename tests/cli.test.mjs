@@ -571,11 +571,11 @@ test('self-contained initRepo bundles skills, subagents, rules, hooks, and linte
     assert.equal(st.mode, 'self-contained');
     assert.equal(st.skills.local.length, listSkills(path.join(RIG_ROOT, 'skills')).length);
     assert.equal(st.skills.effective.length, listSkills(path.join(RIG_ROOT, 'skills')).length);
-    assert.equal(st.skillsPresent.length, listSkills(path.join(RIG_ROOT, 'skills')).length);
-    assert.ok(st.skillsPresent.includes('rig-onboard'));
+    assert.ok(st.skills.effective.includes('rig-onboard'));
+    assert.equal('skillsPresent' in st, false);
     assert.equal(st.hooks.local.length, 4);
     assert.equal(st.hooks.effectiveGuards.length, 4);
-    assert.equal(st.hooksPresent.length, 4);
+    assert.equal('hooksPresent' in st, false);
     assert.equal(st.hooks.gitPreCommit, '.rig/hooks/pre-commit');
     assert.equal(st.hooks.gitPreMergeCommit, '.rig/hooks/pre-merge-commit');
     assert.ok(existsSync(path.join(dir, '.claude/agents/verifier.md')));
@@ -2372,11 +2372,11 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     assert.equal(unriggedStatus.skills.effective.length, 0);
     assert.equal(unriggedStatus.skills.local.length, 0);
     assert.equal(unriggedStatus.skills.global.length, 0);
-    assert.equal(unriggedStatus.skillsPresent.length, 0);
+    assert.equal('skillsPresent' in unriggedStatus, false);
     assert.equal(unriggedStatus.hooks.effectiveGuards.length, 0);
     assert.equal(unriggedStatus.hooks.local.length, 0);
     assert.equal(unriggedStatus.hooks.global.length, 0);
-    assert.equal(unriggedStatus.hooksPresent.length, 0);
+    assert.equal('hooksPresent' in unriggedStatus, false);
     assert.equal(unriggedStatus.hooks.gitPreCommit, null);
 
     // 2. Populate fakeRigRoot (including templates/profiles.json and plugin.json for real Antigravity install)
@@ -2446,7 +2446,7 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     assert.deepEqual(attachedStatus.skills.local, []);
     assert.deepEqual(attachedStatus.skills.global, ['dispatch', 'wrap-up']);
     assert.deepEqual(attachedStatus.skills.effective, ['dispatch', 'wrap-up']);
-    assert.deepEqual(attachedStatus.skillsPresent, ['dispatch', 'wrap-up']);
+    assert.equal('skillsPresent' in attachedStatus, false);
     assert.deepEqual(attachedStatus.hooks.local, []);
     assert.deepEqual(attachedStatus.hooks.global, [
       'guard-main-checkout-edits.mjs',
@@ -2460,12 +2460,7 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
       'guard-secret-exposure.mjs',
       'guard-symlinked-node-modules.mjs',
     ]);
-    assert.deepEqual(attachedStatus.hooksPresent, [
-      'guard-main-checkout-edits.mjs',
-      'guard-remote-mutation.mjs',
-      'guard-secret-exposure.mjs',
-      'guard-symlinked-node-modules.mjs',
-    ]);
+    assert.equal('hooksPresent' in attachedStatus, false);
     assert.equal(attachedStatus.hooks.gitPreCommit, '.rig/hooks/pre-commit');
 
     // 4. Test CLI output invocation with --home
@@ -2478,7 +2473,8 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     const parsedCli = JSON.parse(cliRes.stdout.trim());
     assert.equal(parsedCli.mode, 'attached');
     assert.deepEqual(parsedCli.skills.effective, ['dispatch', 'wrap-up']);
-    assert.deepEqual(parsedCli.skillsPresent, ['dispatch', 'wrap-up']);
+    assert.equal('skillsPresent' in parsedCli, false);
+    assert.equal('hooksPresent' in parsedCli, false);
     assert.deepEqual(parsedCli.hooks.effectiveGuards, [
       'guard-main-checkout-edits.mjs',
       'guard-remote-mutation.mjs',
@@ -3467,6 +3463,137 @@ test('updateRepo skips unchanged hydrated Markdown files across dot-harness and 
     rmSync(targetDir, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
   }
+});
+
+test('rig allow remote rejects removed flag aliases, unknown flags, and missing flag values, and removes positional subcommand aliases', () => {
+  const { root, cleanup } = makeRepoWithHistory('rig-allow-cli-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-allow-cli-home-'));
+  const runRig = (...args) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
+    });
+
+  try {
+    // 1. Removed flag aliases, unknown flags, and missing option values fail without mutating the allowlist
+    for (const badArgs of [
+      ['allow', 'remote', '-l', root],
+      ['allow', 'remote', '--repo', root, '--list'],
+      ['allow', 'remote', `--repo=${root}`, '--list'],
+      ['allow', 'remote', '--repo', root],
+      ['allow', 'remote', '--unknown-flag', root],
+      ['allow', 'remote', '--list', '--home'],
+      ['allow', 'remote', '--list', '--home='],
+      ['allow', 'remote', 'box-a', '--ttl'],
+      ['allow', 'remote', 'box-a', '--ttl='],
+      ['allow', 'remote', '--revoke'],
+      ['allow', 'remote', '--revoke='],
+    ]) {
+      const res = runRig(...badArgs);
+      assert.equal(res.status, 1, `expected failure for: rig ${badArgs.join(' ')}`);
+      assert.match(res.stderr, /Unknown option|Missing value/);
+    }
+    assert.equal(existsSync(path.join(root, '.git/rig/allowed-remotes.json')), false);
+
+    // 2. Canonical add, --list, --revoke, and --clear flags work with positional target-dir
+    const addRes = runRig('allow', 'remote', 'box-a', '--ttl', '4h', root, '--json');
+    assert.equal(addRes.status, 0, addRes.stderr);
+    assert.equal(JSON.parse(addRes.stdout).host, 'box-a');
+
+    const listRes = runRig('allow', 'remote', '--list', root, '--home', fakeHome, '--json');
+    assert.equal(listRes.status, 0, listRes.stderr);
+    assert.deepEqual(JSON.parse(listRes.stdout).repoHosts.map((h) => h.host), ['box-a']);
+
+    // 3. Removed positional aliases (`list`, `clear`, `revoke <host>`) are treated as host arguments, not subcommands
+    const posListRes = runRig('allow', 'remote', 'list', root, '--json');
+    assert.equal(posListRes.status, 0, posListRes.stderr);
+    assert.equal(JSON.parse(posListRes.stdout).host, 'list');
+
+    const posClearRes = runRig('allow', 'remote', 'clear', root, '--json');
+    assert.equal(posClearRes.status, 0, posClearRes.stderr);
+    assert.equal(JSON.parse(posClearRes.stdout).host, 'clear');
+
+    const posRevokeRes = runRig('allow', 'remote', 'revoke', 'box-a', root, '--json');
+    assert.equal(posRevokeRes.status, 0, posRevokeRes.stderr);
+    assert.equal(JSON.parse(posRevokeRes.stdout).host, 'revoke');
+
+    const afterPosRes = runRig('allow', 'remote', '--list', root, '--home', fakeHome, '--json');
+    assert.equal(afterPosRes.status, 0, afterPosRes.stderr);
+    assert.deepEqual(JSON.parse(afterPosRes.stdout).repoHosts.map((h) => h.host), ['box-a', 'clear', 'list', 'revoke']);
+
+    // 4. Canonical --revoke and --clear remove entries cleanly
+    const revokeRes = runRig('allow', 'remote', '--revoke', 'box-a', root, '--json');
+    assert.equal(revokeRes.status, 0, revokeRes.stderr);
+    assert.equal(JSON.parse(revokeRes.stdout).removed, true);
+
+    const clearRes = runRig('allow', 'remote', '--clear', root, '--json');
+    assert.equal(clearRes.status, 0, clearRes.stderr);
+    assert.equal(JSON.parse(clearRes.stdout).clearedCount, 3);
+  } finally {
+    cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('CLI usage output and header comment keep [--home <dir>] parity with main() subcommands', () => {
+  const runRig = (...args) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...args], {
+      encoding: 'utf8',
+    });
+
+  const usageRes = runRig();
+  assert.equal(usageRes.status, 0, usageRes.stderr);
+  const usageLines = usageRes.stdout.trim().split('\n');
+  assert.equal(usageLines[0], 'Usage:');
+  const bodyLines = usageLines.slice(1).map((l) => l.trim());
+
+  const headerLines = readFileSync(path.join(RIG_ROOT, 'bin/rig.mjs'), 'utf8')
+    .split('\n')
+    .slice(2, 20)
+    .map((l) => l.replace(/^\/\/\s*/, '').trim());
+  assert.deepEqual(bodyLines, headerLines);
+
+  const expectHome = new Map([
+    ['rig install ', true],
+    ['rig update ', true],
+    ['rig profile [list]', false],
+    ['rig profile use ', false],
+    ['rig profile set ', false],
+    ['rig model resolve ', false],
+    ['rig init ', true],
+    ['rig attach ', true],
+    ['rig eject ', true],
+    ['rig hook pre-commit ', false],
+    ['rig verify-stamp ', true],
+    ['rig allow remote <host>', false],
+    ['rig allow remote --list ', true],
+    ['rig allow remote --revoke ', false],
+    ['rig allow remote --clear ', false],
+    ['rig check-docs ', false],
+    ['rig reflow-docs ', false],
+    ['rig status ', true],
+  ]);
+
+  assert.equal(bodyLines.length, expectHome.size);
+  for (const [prefix, shouldHaveHome] of expectHome.entries()) {
+    const line = bodyLines.find((l) => l.startsWith(prefix));
+    assert.ok(line, `missing usage line starting with "${prefix}"`);
+    assert.equal(
+      line.includes('[--home <dir>]'),
+      shouldHaveHome,
+      `unexpected [--home <dir>] presence on usage line: ${line}`,
+    );
+  }
+
+  const allowLines = bodyLines.filter((l) => l.startsWith('rig allow remote '));
+  const badScopeRes = runRig('allow', 'invalid');
+  assert.equal(badScopeRes.status, 1);
+  assert.deepEqual(badScopeRes.stderr.trim().split('\n').slice(1).map((l) => l.trim()), allowLines);
+
+  const missingHostRes = runRig('allow', 'remote');
+  assert.equal(missingHostRes.status, 1);
+  assert.deepEqual(missingHostRes.stderr.trim().split('\n').slice(1).map((l) => l.trim()), allowLines);
 });
 
 

@@ -3397,6 +3397,14 @@ export function initRepo(
     }
   }
 
+  // Normalize null/undefined so resolveProfile's homeDir = homedir() default applies,
+  // while preserving explicit homeDir === false to avoid reading host $HOME (ADR 0005).
+  const profileOpts = homeDir === false
+    ? { rigRoot, homeDir: false }
+    : homeDir
+      ? { rigRoot, homeDir }
+      : { rigRoot };
+
   if (selfContained) {
     let targetHarnesses = [];
     if (harness) {
@@ -3433,7 +3441,7 @@ export function initRepo(
     for (const tHarness of targetHarnesses) {
       const dotDirName = dotHarnessMap[tHarness] || ('.' + tHarness);
       const dotDir = path.join(dir, dotDirName);
-      const resolvedProfile = resolveProfile(tHarness, { rigRoot });
+      const resolvedProfile = resolveProfile(tHarness, profileOpts);
       const skillsDir = path.join(rigRoot, 'skills');
       for (const skill of listSkills(skillsDir)) {
         copyOrHydrateDir(path.join(skillsDir, skill), path.join(dotDir, 'skills', skill), resolvedProfile, {
@@ -3636,7 +3644,7 @@ export function initRepo(
   }
 
   const targetHarness = harness || detectRepoHarness(dir) || 'antigravity';
-  const resolvedProfile = resolveProfile(targetHarness, { rigRoot });
+  const resolvedProfile = resolveProfile(targetHarness, profileOpts);
   const managedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: Boolean(selfContained) });
   const templateProjContext = readFileSync(path.join(rigRoot, 'templates/AGENTS.md'), 'utf8');
 

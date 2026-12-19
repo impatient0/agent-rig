@@ -248,6 +248,7 @@ test('check-doc-links validates collection indexes and --fix updates them with B
 
 test('updateRepo updates collection documentation indexes on rig update', () => {
   const { dir, git, cleanup } = makeGitRepo('update-col-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'update-col-home-'));
   try {
     mkdirSync(path.join(dir, '.rig', 'hooks'), { recursive: true });
     mkdirSync(path.join(dir, 'docs', 'manual'), { recursive: true });
@@ -266,11 +267,12 @@ test('updateRepo updates collection documentation indexes on rig update', () => 
       '# Run\n',
     );
 
-    const res = updateRepo(dir, { rigRoot: RIG_ROOT });
+    const res = updateRepo(dir, { rigRoot: RIG_ROOT, homeDir: fakeHome });
     const updatedCol = readFileSync(path.join(dir, 'docs', 'manual', 'README.md'), 'utf8');
     assert.ok(updatedCol.includes(MANAGED_DOCS_START));
     assert.ok(updatedCol.includes('- [`run.md`](run.md) — Run'));
   } finally {
     cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });

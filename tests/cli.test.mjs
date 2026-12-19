@@ -3937,6 +3937,207 @@ test('install, update, profile set, and model resolve accept --flag=value and ou
   }
 });
 
+test('copyFileSafe replaces an existing regular file or directory with a symlink under force: true', () => {
+  const workDir = mkdtempSync(path.join(tmpdir(), 'rig-copy-sym-over-file-'));
+  try {
+    const targetFile = path.join(workDir, 'target.txt');
+    const srcSym = path.join(workDir, 'src-sym.txt');
+    const destFile = path.join(workDir, 'dest-file.txt');
+    writeFileSync(targetFile, 'linked content\n');
+    writeFileSync(destFile, 'regular content\n');
+    symlinkSync(targetFile, srcSym);
+
+    // force: false skips existing regular file
+    let copied = [];
+    let skipped = [];
+    assert.equal(copyFileSafe(srcSym, destFile, { force: false, copied, skipped }), false);
+    assert.deepEqual(copied, []);
+    assert.deepEqual(skipped, [destFile]);
+    assert.equal(lstatSync(destFile).isSymbolicLink(), false);
+    assert.equal(readFileSync(destFile, 'utf8'), 'regular content\n');
+
+    // force: true replaces existing regular file with symlink cleanly
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcSym, destFile, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destFile]);
+    assert.deepEqual(skipped, []);
+    assert.equal(lstatSync(destFile).isSymbolicLink(), true);
+    assert.equal(readlinkSync(destFile), targetFile);
+    assert.equal(readFileSync(destFile, 'utf8'), 'linked content\n');
+
+    // force: true replaces existing directory with symlink cleanly
+    const destDir = path.join(workDir, 'dest-dir');
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(path.join(destDir, 'old.txt'), 'old\n');
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcSym, destDir, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destDir]);
+    assert.equal(lstatSync(destDir).isSymbolicLink(), true);
+    assert.equal(readlinkSync(destDir), targetFile);
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('updateRepo autoCommit does not prepend host ~/.local/bin to PATH when homeDir is false', () => {
+  const { root, git, cleanup } = makeRepoWithHistory('rig-upd-autocommit-home-');
+  const fakeHostHome = mkdtempSync(path.join(tmpdir(), 'rig-upd-autocommit-host-'));
+  const customHooksDir = path.join(root, '.custom-hooks');
+  const capturedPathFile = path.join(fakeHostHome, 'captured-path.txt');
+  const hostLocalBin = path.join(fakeHostHome, '.local', 'bin');
+  try {
+    mkdirSync(hostLocalBin, { recursive: true });
+    mkdirSync(customHooksDir, { recursive: true });
+    const hookScript = path.join(customHooksDir, 'pre-commit');
+    writeFileSync(hookScript, `#!/bin/sh\nprintf '%s' "$PATH" > ${JSON.stringify(capturedPathFile)}\nexit 0\n`);
+    chmodSync(hookScript, 0o755);
+
+    initRepo(root, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+    const staleModels = path.join(root, '.rig/templates/models.json');
+    const staleDefault = path.join(root, '.rig/templates/rig-config.default.json');
+    writeFileSync(staleModels, '{}\n');
+    writeFileSync(staleDefault, '{}\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'seed rig assets and stale templates');
+    git(root, 'config', 'core.hooksPath', customHooksDir);
+
+    const rigModuleUrl = pathToFileURL(path.join(RIG_ROOT, 'bin/rig.mjs')).href;
+    const probeFalse = [
+      `import assert from 'node:assert/strict';`,
+      `import { updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const res = updateRepo(${JSON.stringify(root)}, { harness: 'claude', autoCommit: true, homeDir: false });`,
+      `assert.equal(res.committed, true, res.commitError || 'expected autoCommit to succeed');`,
+    ].join('\n');
+    const subFalse = spawnSync(process.execPath, ['--input-type=module', '-e', probeFalse], {
+      env: { ...process.env, HOME: fakeHostHome },
+      encoding: 'utf8',
+    });
+    assert.equal(subFalse.status, 0, `${subFalse.stdout}${subFalse.stderr}`);
+    const falsePathEntries = readFileSync(capturedPathFile, 'utf8').split(':');
+    assert.equal(falsePathEntries.includes(hostLocalBin), false);
+
+    // Re-seed a stale file and confirm homeDir: null still prepends host ~/.local/bin
+    writeFileSync(staleModels, '{}\n');
+    git(root, 'add', staleModels);
+    git(root, 'commit', '-qm', 're-seed stale models.json');
+    const probeNull = [
+      `import assert from 'node:assert/strict';`,
+      `import { updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const res = updateRepo(${JSON.stringify(root)}, { harness: 'claude', autoCommit: true, homeDir: null });`,
+      `assert.equal(res.committed, true, res.commitError || 'expected autoCommit to succeed');`,
+    ].join('\n');
+    const subNull = spawnSync(process.execPath, ['--input-type=module', '-e', probeNull], {
+      env: { ...process.env, HOME: fakeHostHome },
+      encoding: 'utf8',
+    });
+    assert.equal(subNull.status, 0, `${subNull.stdout}${subNull.stderr}`);
+    const nullPathEntries = readFileSync(capturedPathFile, 'utf8').split(':');
+    assert.equal(nullPathEntries.includes(hostLocalBin), true);
+  } finally {
+    cleanup();
+    rmSync(fakeHostHome, { recursive: true, force: true });
+  }
+});
+
+test('initRepo records unchanged collection README.md files in skipped', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-init-col-readme-'));
+  try {
+    const adrReadme = path.join(repo, 'docs/adr/README.md');
+    mkdirSync(path.dirname(adrReadme), { recursive: true });
+    writeFileSync(adrReadme, '---\ncollection: true\n---\n# ADRs\n');
+
+    const firstInit = initRepo(repo, { force: true, worktrees: false, homeDir: false });
+    assert.ok(firstInit.copied.includes(adrReadme));
+    assert.equal(firstInit.skipped.includes(adrReadme), false);
+
+    const secondInit = initRepo(repo, { force: true, worktrees: false, homeDir: false });
+    assert.ok(secondInit.skipped.includes(adrReadme));
+    assert.equal(secondInit.copied.includes(adrReadme), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('rig allow remote supports -- end-of-options separator', () => {
+  const { root, cleanup } = makeRepoWithHistory('rig-allow-ddash-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-allow-ddash-home-'));
+  const dashParent = mkdtempSync(path.join(tmpdir(), 'rig-allow-ddash-parent-'));
+  const dashRepo = path.join(dashParent, '-dash-repo');
+  const runRig = (cwd, ...cliArgs) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...cliArgs], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
+    });
+
+  try {
+    mkdirSync(dashRepo, { recursive: true });
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dashRepo, encoding: 'utf8' });
+
+    const addRes = runRig(root, 'allow', 'remote', '--ttl', '2h', '--json', '--', 'box-a', root);
+    assert.equal(addRes.status, 0, addRes.stderr);
+    assert.equal(JSON.parse(addRes.stdout).host, 'box-a');
+
+    const listRes = runRig(root, 'allow', 'remote', '--list', '--home', fakeHome, '--json', '--', root);
+    assert.equal(listRes.status, 0, listRes.stderr);
+    assert.deepEqual(JSON.parse(listRes.stdout).repoHosts.map((h) => h.host), ['box-a']);
+
+    const addDashRes = runRig(dashParent, 'allow', 'remote', '--json', '--', 'box-dash', '-dash-repo');
+    assert.equal(addDashRes.status, 0, addDashRes.stderr);
+    assert.equal(JSON.parse(addDashRes.stdout).host, 'box-dash');
+
+    const listDashRes = runRig(dashParent, 'allow', 'remote', '--list', '--home', fakeHome, '--json', '--', '-dash-repo');
+    assert.equal(listDashRes.status, 0, listDashRes.stderr);
+    assert.deepEqual(JSON.parse(listDashRes.stdout).repoHosts.map((h) => h.host), ['box-dash']);
+
+    const revokeRes = runRig(root, 'allow', 'remote', '--revoke', 'box-a', '--json', '--', root);
+    assert.equal(revokeRes.status, 0, revokeRes.stderr);
+    assert.equal(JSON.parse(revokeRes.stdout).removed, true);
+
+    const helpPosRes = runRig(root, 'allow', 'remote', '--list', '--home', fakeHome, '--json', '--', '--help');
+    assert.equal(helpPosRes.status, 0, helpPosRes.stderr);
+    assert.equal(helpPosRes.stdout.startsWith('Usage:'), false);
+    assert.deepEqual(JSON.parse(helpPosRes.stdout).repoHosts, []);
+  } finally {
+    cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(dashParent, { recursive: true, force: true });
+  }
+});
+
+test('checkRepoPendingUpdates flags and updateRepo prunes legacy .rig/hooks/hook-io.mjs', () => {
+  const { root, git, cleanup } = makeRepoWithHistory('rig-prune-hook-io-');
+  try {
+    assert.equal(VENDORED_RIG_FILES.some((f) => f.dest === '.rig/hooks/hook-io.mjs'), false);
+    initRepo(root, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+
+    const legacyHookIo = path.join(root, '.rig/hooks/hook-io.mjs');
+    const canonicalHookIo = path.join(root, '.rig/hooks/lib/hook-io.mjs');
+    assert.equal(existsSync(canonicalHookIo), true);
+
+    writeFileSync(legacyHookIo, '// stale duplicate hook-io\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'seed self-contained repo with legacy hook-io.mjs');
+
+    const pendingBefore = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
+    assert.equal(pendingBefore.hasPendingUpdates, true);
+    assert.ok(pendingBefore.pendingFiles.includes(legacyHookIo));
+
+    const upd = updateRepo(root, { harness: 'claude', homeDir: false, autoCommit: true });
+    assert.equal(existsSync(legacyHookIo), false);
+    assert.equal(existsSync(canonicalHookIo), true);
+    assert.ok(upd.removed.includes(legacyHookIo));
+    assert.equal(upd.committed, true, upd.commitError || 'expected legacy removal to auto-commit');
+
+    const pendingAfter = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
+    assert.equal(pendingAfter.hasPendingUpdates, false, JSON.stringify(pendingAfter.pendingFiles));
+  } finally {
+    cleanup();
+  }
+});
+
 
 
 

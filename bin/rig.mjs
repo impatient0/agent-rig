@@ -890,7 +890,9 @@ export function copyFileSafe(src, dest, { force = false, copied = [], skipped = 
     }
   }
   mkdirSync(path.dirname(dest), { recursive: true });
-  if (isSymlink(dest)) rmSync(dest, { recursive: true, force: true });
+  if (isSymlink(dest) || (isSymlink(src) && existsSync(dest))) {
+    rmSync(dest, { recursive: true, force: true });
+  }
   cpSync(src, dest, { recursive: true, force: true });
   if (executable) chmodSync(dest, 0o755);
   copied.push(dest);
@@ -1632,6 +1634,12 @@ export const VENDORED_RIG_FILES = [
   { src: '.rig/hooks/pre-merge-commit', dest: '.rig/hooks/pre-merge-commit', executable: true },
 ];
 
+const LEGACY_VENDORED_RIG_FILES = [
+  '.rig/templates/models.json',
+  '.rig/templates/rig-config.default.json',
+  '.rig/hooks/hook-io.mjs',
+];
+
 function copyVendoredRigFiles(dir, { rigRoot, includeWorktreeOnly, force, copied, skipped }) {
   for (const f of VENDORED_RIG_FILES) {
     if (!includeWorktreeOnly && WORKTREE_ONLY_RIG_FILES.has(f.dest)) continue;
@@ -1890,8 +1898,8 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
           pendingFiles.push(destPath);
         }
       }
-      for (const legacyTpl of ['models.json', 'rig-config.default.json']) {
-        const legacyDest = path.join(dir, '.rig/templates', legacyTpl);
+      for (const legacyRel of LEGACY_VENDORED_RIG_FILES) {
+        const legacyDest = path.join(dir, legacyRel);
         if (existsSync(legacyDest)) {
           pendingFiles.push(legacyDest);
         }
@@ -2239,8 +2247,8 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
         copied,
         skipped,
       });
-      for (const legacyTpl of ['models.json', 'rig-config.default.json']) {
-        const legacyDest = path.join(dir, '.rig/templates', legacyTpl);
+      for (const legacyRel of LEGACY_VENDORED_RIG_FILES) {
+        const legacyDest = path.join(dir, legacyRel);
         if (existsSync(legacyDest)) {
           rmSync(legacyDest, { force: true });
           removed.push(legacyDest);
@@ -2498,7 +2506,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
         spawnSync('git', ['-C', dir, 'add', '-A', '--', ...filesToStage], { encoding: 'utf8' });
         const diffRes = spawnSync('git', ['-C', dir, 'diff', '--cached', '--name-only'], { encoding: 'utf8' });
         if (diffRes.status === 0 && diffRes.stdout.trim().length > 0) {
-          const localBin = homeDir ? path.join(homeDir, '.local', 'bin') : path.join(homedir(), '.local', 'bin');
+          const localBin = homeDir === false ? null : path.join(homeDir || homedir(), '.local', 'bin');
           const nodeDir = path.dirname(process.execPath);
           const envPath = [localBin, nodeDir, process.env.PATH].filter(Boolean).join(':');
           const gitEnv = {
@@ -3447,6 +3455,8 @@ export function initRepo(
               if (updated !== existing) {
                 writeFileSync(readmePath, updated, 'utf8');
                 copied.push(readmePath);
+              } else {
+                skipped.push(readmePath);
               }
             }
           }
@@ -4488,6 +4498,10 @@ async function main() {
 
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i];
+      if (a === '--') {
+        positional.push(...rest.slice(i + 1));
+        break;
+      }
       if (a === '--help' || a === '-h') {
         helpMode = true;
         continue;

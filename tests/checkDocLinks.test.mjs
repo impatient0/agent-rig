@@ -194,7 +194,7 @@ test('pure Markdown string helpers can be imported directly from scripts/check-d
   const mod = await import('../scripts/check-doc-links.mjs');
   const rigMod = await import('../bin/rig.mjs');
 
-  // Verify all expected helpers and constants are exported
+  // Verify all expected helpers and constants are exported directly from scripts/check-doc-links.mjs
   assert.equal(typeof mod.buildDocsIndexBlock, 'function');
   assert.equal(typeof mod.extractManagedDocsBlock, 'function');
   assert.equal(typeof mod.extractManagedAgentsBlock, 'function');
@@ -204,15 +204,15 @@ test('pure Markdown string helpers can be imported directly from scripts/check-d
   assert.equal(typeof mod.MANAGED_AGENTS_START, 'string');
   assert.equal(typeof mod.MANAGED_DOCS_START, 'string');
 
-  // Verify re-exported helpers in bin/rig.mjs are identical references
-  assert.strictEqual(mod.buildDocsIndexBlock, rigMod.buildDocsIndexBlock);
-  assert.strictEqual(mod.extractManagedDocsBlock, rigMod.extractManagedDocsBlock);
-  assert.strictEqual(mod.extractManagedAgentsBlock, rigMod.extractManagedAgentsBlock);
-  assert.strictEqual(mod.mergeManagedAgentsFile, rigMod.mergeManagedAgentsFile);
-  assert.strictEqual(mod.parseAdrStatus, rigMod.parseAdrStatus);
-  assert.strictEqual(mod.isEphemeralDoc, rigMod.isEphemeralDoc);
-  assert.strictEqual(mod.MANAGED_AGENTS_START, rigMod.MANAGED_AGENTS_START);
-  assert.strictEqual(mod.MANAGED_DOCS_START, rigMod.MANAGED_DOCS_START);
+  // Verify bin/rig.mjs does not re-export scripts/check-doc-links.mjs helpers
+  assert.equal(rigMod.buildDocsIndexBlock, undefined);
+  assert.equal(rigMod.extractManagedDocsBlock, undefined);
+  assert.equal(rigMod.extractManagedAgentsBlock, undefined);
+  assert.equal(rigMod.mergeManagedAgentsFile, undefined);
+  assert.equal(rigMod.parseAdrStatus, undefined);
+  assert.equal(rigMod.isEphemeralDoc, undefined);
+  assert.equal(rigMod.MANAGED_AGENTS_START, undefined);
+  assert.equal(rigMod.MANAGED_DOCS_START, undefined);
 
   // Test functional execution of extracted pure helper
   const testContent = '<!-- AGENT-RIG:START -->\nrules\n<!-- AGENT-RIG:END -->\nuser context';

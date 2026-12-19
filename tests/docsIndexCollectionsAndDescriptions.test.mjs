@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   RIG_ROOT,
+  updateRepo,
+  runCheckDocs,
+} from '../bin/rig.mjs';
+import {
   MANAGED_DOCS_START,
   MANAGED_DOCS_END,
   parseDocFrontmatter,
@@ -14,9 +18,7 @@ import {
   buildDocsIndexBlock,
   buildCollectionDocsIndexBlock,
   updateDocManagedDocsBlock,
-  updateRepo,
-  runCheckDocs,
-} from '../bin/rig.mjs';
+} from '../scripts/check-doc-links.mjs';
 
 const CHECKER = path.resolve(RIG_ROOT, 'scripts/check-doc-links.mjs');
 

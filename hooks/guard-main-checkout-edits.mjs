@@ -18,8 +18,6 @@ import {
 } from './lib/hook-io.mjs';
 import { isDenyPolicyFile } from './lib/deny-policy.mjs';
 
-export { existingAncestor, isRiggedRepo, isWorktreeRiggedRepo };
-
 function buildRemediation(harness) {
   if (harness === 'claude') {
     return (
@@ -122,10 +120,9 @@ export function ensureRepoAttached(repoRoot, { homeDir = homedir() } = {}) {
   return { attached: true, hooksConfigured: false, alreadyConfigured: true };
 }
 
-export function checkEditTarget(filePath, options = {}) {
-  const harness = options?.harness ?? 'generic';
-  const cwd = (typeof options?.cwd === 'string' && options.cwd.trim()) ? options.cwd : process.cwd();
+export function checkEditTarget(filePath, { harness, cwd, toolArgs, homeDir = homedir() }) {
   if (typeof filePath !== 'string' || !filePath.trim()) return null;
+  if (typeof cwd !== 'string' || !cwd.trim()) return null;
 
   const absPath = path.resolve(cwd, filePath);
   const dir = existingAncestor(absPath, cwd);
@@ -136,7 +133,7 @@ export function checkEditTarget(filePath, options = {}) {
   const { gitDir, commonDir, topLevel, repoRoot } = roots;
   const targetRoot = isRiggedRepo(repoRoot) ? repoRoot : topLevel;
   if (isWorktreeRiggedRepo(targetRoot)) {
-    ensureRepoAttached(targetRoot, { homeDir: options?.homeDir });
+    ensureRepoAttached(targetRoot, { homeDir });
   }
 
   const isRigged = isRiggedRepo(topLevel) || isRiggedRepo(repoRoot);
@@ -164,10 +161,10 @@ export function checkEditTarget(filePath, options = {}) {
   if (isAgentsMd && existsSync(absPath)) {
     try {
       const existingText = readFileSync(absPath, 'utf8');
-      const toolArgs = options?.toolArgs ?? {};
-      const target = toolArgs.Target ?? toolArgs.old_string ?? toolArgs.target;
-      const newContent = toolArgs.Content ?? toolArgs.content;
-      const append = Boolean(toolArgs.Append ?? toolArgs.append);
+      const args = toolArgs ?? {};
+      const target = args.Target ?? args.old_string ?? args.target;
+      const newContent = args.Content ?? args.content;
+      const append = Boolean(args.Append ?? args.append);
 
       const startIdx = existingText.indexOf('<!-- AGENT-RIG:START -->');
       const endIdx = existingText.indexOf('<!-- AGENT-RIG:END -->');

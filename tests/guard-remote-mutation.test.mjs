@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { checkCommand, evaluateCommand } from '../hooks/guard-remote-mutation.mjs';
+import { evaluateCommand } from '../hooks/guard-remote-mutation.mjs';
 import {
   allowRemoteHost,
   revokeRemoteHost,
@@ -13,6 +13,11 @@ import {
   readSshConfigAllowlist,
   DEFAULT_TTL_MS,
 } from '../hooks/lib/remote-allowlist.mjs';
+
+function checkCommand(command, cwd, options = {}) {
+  const res = evaluateCommand(command, cwd, options);
+  return res.decision === 'ask' ? res.reason : null;
+}
 
 const HOOK = path.resolve(import.meta.dirname, '../hooks/guard-remote-mutation.mjs');
 const RIG_BIN = path.resolve(import.meta.dirname, '../bin/rig.mjs');

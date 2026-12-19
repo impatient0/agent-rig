@@ -28,12 +28,12 @@ import {
   resolveProfile,
   AGENSI_PROFILE,
   RIG_ROOT,
-  MANAGED_AGENTS_START,
-  MANAGED_AGENTS_END,
-  MANAGED_AGENTS_HEADER,
 } from '../bin/rig.mjs';
 import { reflowMarkdown } from './reflow-docs.mjs';
 import {
+  MANAGED_AGENTS_START,
+  MANAGED_AGENTS_END,
+  MANAGED_AGENTS_HEADER,
   parseDocFrontmatter,
   mergeManagedAgentsFile,
   buildDocsIndexBlock,
@@ -47,8 +47,6 @@ export const TARGET_SKILLS = [
   'secure-credential-handoff',
   'dispatch',
 ];
-
-export { AGENSI_PROFILE };
 
 /**
  * Strips agent-only `model:` and `tools:` YAML frontmatter keys from files placed in references/.

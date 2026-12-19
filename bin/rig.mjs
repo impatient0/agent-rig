@@ -46,14 +46,7 @@ import {
   MANAGED_AGENTS_START,
   MANAGED_AGENTS_END,
   MANAGED_AGENTS_HEADER,
-  MANAGED_DOCS_START,
-  MANAGED_DOCS_END,
-  MANAGED_DOCS_HEADER,
   extractManagedAgentsBlock,
-  parseAdrStatus,
-  isEphemeralDoc,
-  parseDocFrontmatter,
-  isCollectionDir,
   findCollectionDirs,
   buildCollectionDocsIndexBlock,
   buildDocsIndexBlock,
@@ -68,26 +61,6 @@ import {
   isRiggedRepo,
   resolveGitRoots,
 } from '../hooks/lib/hook-io.mjs';
-
-export {
-  MANAGED_AGENTS_START,
-  MANAGED_AGENTS_END,
-  MANAGED_AGENTS_HEADER,
-  MANAGED_DOCS_START,
-  MANAGED_DOCS_END,
-  MANAGED_DOCS_HEADER,
-  extractManagedAgentsBlock,
-  parseAdrStatus,
-  isEphemeralDoc,
-  parseDocFrontmatter,
-  isCollectionDir,
-  findCollectionDirs,
-  buildCollectionDocsIndexBlock,
-  buildDocsIndexBlock,
-  updateDocManagedDocsBlock,
-  extractManagedDocsBlock,
-  mergeManagedAgentsFile,
-};
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const RIG_ROOT = path.resolve(__dirname, '..');
@@ -156,48 +129,18 @@ export function detectRepoHarness(targetDir) {
   if (hasClaudeDir || (hasClaudePlugin && !hasAntigravityPlugin)) return 'claude';
   if (existsSync(path.join(dir, '.codex'))) return 'codex';
   if (existsSync(path.join(dir, '.cursor'))) return 'cursor';
-
-  const localCfgPath = path.join(dir, '.rig.local.json');
-  if (existsSync(localCfgPath)) {
-    try {
-      const cfg = JSON.parse(readFileSync(localCfgPath, 'utf8'));
-      const activeHarnesses = Object.keys(cfg.activeProfiles || {});
-      if (activeHarnesses.length === 1) return activeHarnesses[0];
-    } catch {
-      // ignore
-    }
-  }
   return null;
 }
 
 export const ROLES = ['architect', 'worker', 'verifier', 'utility'];
 
 export function loadCatalog(rigRoot = RIG_ROOT) {
-  const candidates = [
-    path.join(rigRoot, 'templates', 'profiles.json'),
-    path.join(rigRoot, 'templates', 'models.json'),
-  ];
-  const catalogPath = candidates.find((p) => existsSync(p));
-  if (!catalogPath) {
+  const catalogPath = path.join(rigRoot, 'templates', 'profiles.json');
+  if (!existsSync(catalogPath)) {
     return { harnesses: {}, models: {}, activeProfiles: {}, profiles: {} };
   }
   try {
     const parsed = JSON.parse(readFileSync(catalogPath, 'utf8'));
-    if (catalogPath.endsWith('models.json') && !parsed.profiles) {
-      const legacyDefaultPath = path.join(rigRoot, 'templates', 'rig-config.default.json');
-      if (existsSync(legacyDefaultPath)) {
-        try {
-          const legacyDefault = JSON.parse(readFileSync(legacyDefaultPath, 'utf8'));
-          return {
-            ...parsed,
-            activeProfiles: legacyDefault.activeProfiles || {},
-            profiles: legacyDefault.profiles || {},
-          };
-        } catch {
-          // ignore
-        }
-      }
-    }
     return {
       harnesses: parsed.harnesses || {},
       models: parsed.models || {},
@@ -207,22 +150,6 @@ export function loadCatalog(rigRoot = RIG_ROOT) {
   } catch {
     return { harnesses: {}, models: {}, activeProfiles: {}, profiles: {} };
   }
-}
-
-export function configFilePath(homeDir = homedir(), rigRoot = RIG_ROOT) {
-  // Backward compatibility if a single rigRoot argument was passed that is not homeDir
-  if (homeDir && existsSync(path.join(homeDir, 'templates', 'profiles.json')) && homeDir !== homedir()) {
-    const local = path.join(homeDir, '.rig.local.json');
-    if (existsSync(local)) return local;
-  }
-  const effectiveHome = homeDir || homedir();
-  const userCfg = path.join(effectiveHome, '.config', 'agent-rig', 'config.json');
-  if (existsSync(userCfg)) return userCfg;
-  if (rigRoot) {
-    const local = path.join(rigRoot, '.rig.local.json');
-    if (existsSync(local)) return local;
-  }
-  return userCfg;
 }
 
 export function migrateLegacyLocalConfig(rigRoot = RIG_ROOT, homeDir = homedir()) {
@@ -667,12 +594,8 @@ export function evaluateConditionals(templateText, context) {
 }
 
 export function hydrateText(templateText, resolvedProfile, options = {}) {
-  let opts = options || {};
-  let profile = resolvedProfile;
-  if (resolvedProfile && !resolvedProfile.roles && (resolvedProfile.harness || resolvedProfile.distribution)) {
-    opts = { ...resolvedProfile, ...opts };
-    profile = null;
-  }
+  const opts = options || {};
+  const profile = resolvedProfile;
 
   const harness = opts.harness || profile?.harness || null;
   const distribution = opts.distribution || profile?.distribution || 'rig';
@@ -801,22 +724,17 @@ export function writeHydratedFile(
   return true;
 }
 
-export function buildManagedAgentsBlock(
-  resolvedProfile,
-  { rigRoot = RIG_ROOT, isSelfContained = false, harness = null, distribution = 'rig' } = {},
-) {
+export function buildManagedAgentsBlock(resolvedProfile, { rigRoot = RIG_ROOT } = {}) {
   const candidates = [
     path.join(rigRoot, 'rules/AGENTS.md'),
     path.join(rigRoot, '.rig/rules/AGENTS.md'),
     path.join(rigRoot, '../rules/AGENTS.md'),
-    path.join(homedir(), '.gemini/config/plugins/agent-rig/rules/AGENTS.md'),
-    path.join(homedir(), '.claude/plugins/agent-rig/rules/AGENTS.md'),
   ];
   const rulesAgentsPath = candidates.find((c) => existsSync(c)) || path.join(rigRoot, 'rules/AGENTS.md');
   const template = readFileSync(rulesAgentsPath, 'utf8');
   let hydrated = hydrateText(template, resolvedProfile, {
-    harness: harness || resolvedProfile?.harness,
-    distribution,
+    harness: resolvedProfile?.harness,
+    distribution: 'rig',
   });
   hydrated = hydrated.replaceAll('../skills/', 'skills/');
   hydrated = hydrated.replaceAll('../agents/', 'agents/');
@@ -1170,8 +1088,8 @@ exec "$NODE" ${quotedScript} "$@"
 `;
 }
 
-export function hydrateAntigravityHooksJson(rawJsonOrObj, { nodeBin = resolveNodeBinary() } = {}) {
-  const obj = typeof rawJsonOrObj === 'string' ? JSON.parse(rawJsonOrObj) : structuredClone(rawJsonOrObj);
+export function hydrateAntigravityHooksJson(rawJson, { nodeBin = resolveNodeBinary() } = {}) {
+  const obj = JSON.parse(rawJson);
   for (const [key, section] of Object.entries(obj)) {
     if (!section || typeof section !== 'object') continue;
     for (const [event, ruleList] of Object.entries(section)) {
@@ -1595,7 +1513,6 @@ function installForCursor(homeDir, { force = false, hydrated = [], skipped = [],
 export function installRig({
   homeDir = homedir(),
   harnesses = null,
-  detectedOnly = false,
   force = false,
   rigRoot = RIG_ROOT,
   nodeBin = null,
@@ -1605,8 +1522,6 @@ export function installRig({
   let selectedIds;
   if (Array.isArray(harnesses) && harnesses.length > 0) {
     selectedIds = harnesses.map((h) => h.trim().toLowerCase()).filter(Boolean);
-  } else if (detectedOnly) {
-    selectedIds = discovered.filter((d) => d.detected).map((d) => d.id);
   } else {
     selectedIds = discovered.filter((d) => d.detected).map((d) => d.id);
   }
@@ -1675,8 +1590,6 @@ export function installRig({
     pruned,
   };
 }
-
-export const installGlobal = installRig;
 
 export const DENY_POLICY_STUB = [
   '# agent-rig deny policy (last matching rule wins, .gitignore semantics; governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md)',
@@ -1921,8 +1834,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
       if (isRigRoot || isRiggedRepo(dir) || hasBlock) {
         const tHarness = harness || detectRepoHarness(dir) || 'antigravity';
         const resolvedProfile = resolveProfile(tHarness, profileOpts);
-        const isSelf = isRigRoot || isSelfContainedRepo(dir, { rigRoot });
-        const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: isSelf });
+        const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot });
         const docsBlock = buildDocsIndexBlock(dir);
         const updated = mergeManagedAgentsFile(content, expectedBlock, '', docsBlock);
         if (!hasBlock || block.trim() !== expectedBlock.trim() || updated !== content) {
@@ -2273,8 +2185,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       if (isRigRoot || isRiggedRepo(dir) || hasBlock) {
         const tHarness = harness || detectRepoHarness(dir) || 'antigravity';
         const resolvedProfile = resolveProfile(tHarness, profileOpts);
-        const isSelf = isRigRoot || isSelfContainedRepo(dir, { rigRoot });
-        const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: isSelf });
+        const expectedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot });
         const docsBlock = buildDocsIndexBlock(dir);
         const updated = mergeManagedAgentsFile(existing, expectedBlock, '', docsBlock);
         if (updated !== existing) {
@@ -3503,7 +3414,7 @@ export function initRepo(
 
   const targetHarness = harness || detectRepoHarness(dir) || 'antigravity';
   const resolvedProfile = resolveProfile(targetHarness, profileOpts);
-  const managedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot, isSelfContained: Boolean(selfContained) });
+  const managedBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot });
   const templateProjContext = readFileSync(path.join(rigRoot, 'templates/AGENTS.md'), 'utf8');
 
   const agentsPath = path.join(dir, 'AGENTS.md');
@@ -3933,8 +3844,7 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
                 ? effectiveRigRoot
                 : rigRoot;
               const resolvedProfile = resolveProfile(tHarness, { rigRoot: profileRigRoot, homeDir });
-              const isSelf = isSelfContainedRepo(repoRoot, { rigRoot });
-              const canonicalBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot: effectiveRigRoot, isSelfContained: isSelf });
+              const canonicalBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot: effectiveRigRoot });
               if (canonicalBlock.trim() === stagedBlock.trim()) {
                 matches = true;
               }
@@ -4340,7 +4250,7 @@ async function main() {
   const cmd = args[0] ?? 'help';
   const force = args.includes('--force');
 
-  if (cmd === 'install' || cmd === 'install-global') {
+  if (cmd === 'install') {
     const { options } = parseCliArgs(args.slice(1), ['--home', '--harnesses']);
     const rawHome = options.get('--home');
     const homeDir = rawHome ? path.resolve(rawHome) : homedir();
@@ -4355,7 +4265,7 @@ async function main() {
       harnesses = await promptForHarnesses(discovered);
     }
 
-    const res = installRig({ homeDir, harnesses, detectedOnly, force });
+    const res = installRig({ homeDir, harnesses, force });
     console.log(`rig install: configured [${res.installedHarnesses.join(', ')}]`);
     console.log(`  linked: ${res.linked.length}, updated configs: ${res.updated.length}, skipped: ${res.skipped.length}`);
     return;

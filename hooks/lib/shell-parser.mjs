@@ -43,11 +43,6 @@ export function stripHeredocs(cmd) {
   return out.join('\n');
 }
 
-/** Replaces single- and double-quoted literals with `""` so regex scans ignore quoted text. */
-export function maskQuotes(s) {
-  return typeof s === 'string' ? s.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""') : '';
-}
-
 function scanCommandSubstitutionEnd(str, idx) {
   let depth = 1;
   let j = idx + 2;
@@ -221,9 +216,8 @@ export function stripWrappers(tokens) {
   };
 }
 
-/** Returns the target directory if a segment or token list invokes `cd`, otherwise null. */
-export function parseCdSegment(segOrTokens) {
-  const tokens = Array.isArray(segOrTokens) ? segOrTokens : tokenize(segOrTokens);
+/** Returns the target directory if a token list invokes `cd`, otherwise null. */
+export function parseCdSegment(tokens) {
   const { bin, rest } = stripWrappers(tokens);
   if (bin !== 'cd') return null;
   for (let i = 0; i < rest.length; i++) {
@@ -235,8 +229,7 @@ export function parseCdSegment(segOrTokens) {
 }
 
 /** Extracts nested command strings from `bash|sh|zsh|dash -c <cmd>` and `eval <cmd...>`. */
-export function parseNestedCommand(segOrTokens) {
-  const tokens = Array.isArray(segOrTokens) ? segOrTokens : tokenize(segOrTokens);
+export function parseNestedCommand(tokens) {
   const { bin, rest } = stripWrappers(tokens);
   if (!bin) return null;
   if (bin === 'bash' || bin === 'sh' || bin === 'zsh' || bin === 'dash') {
@@ -287,7 +280,6 @@ function splitTopLevel(str, mode) {
   let i = 0;
   let atWordBoundary = true;
   const scoped = mode === 'scoped-lists';
-  const isListMode = mode === 'lists' || scoped;
   const cut = (endIdx, step) => {
     const raw = str.slice(start, endIdx).trim();
     if (raw) parts.push(scoped ? { type: 'list', raw } : raw);
@@ -316,9 +308,9 @@ function splitTopLevel(str, mode) {
     if (ch === '`') { i = scanBacktickEnd(str, i); atWordBoundary = false; continue; }
     if (ch === '#' && atWordBoundary) {
       const nl = str.indexOf('\n', i);
-      if (isListMode) {
+      if (scoped) {
         const raw = str.slice(start, i).trim();
-        if (raw) parts.push(scoped ? { type: 'list', raw } : raw);
+        if (raw) parts.push({ type: 'list', raw });
         if (nl === -1) { start = str.length; break; }
         start = i = nl + 1;
       } else {
@@ -327,7 +319,7 @@ function splitTopLevel(str, mode) {
       atWordBoundary = true;
       continue;
     }
-    if (isListMode) {
+    if (scoped) {
       if (ch === ';' || ch === '\n') { cut(i, 1); continue; }
       if ((ch === '&' && str[i + 1] === '&') || (ch === '|' && str[i + 1] === '|')) { cut(i, 2); continue; }
       if (ch === '&') {
@@ -337,9 +329,7 @@ function splitTopLevel(str, mode) {
       }
       if (ch === '(' || ch === ')') {
         cut(i, 1);
-        if (scoped) {
-          parts.push({ type: ch === '(' ? 'enter' : 'exit' });
-        }
+        parts.push({ type: ch === '(' ? 'enter' : 'exit' });
         continue;
       }
     } else if (mode === 'pipeline') {
@@ -393,7 +383,7 @@ export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(
       }
       const stages = splitTopLevel(item.raw, 'pipeline');
       if (stages.length === 1) {
-        const cdTarget = parseCdSegment(stages[0]);
+        const cdTarget = parseCdSegment(tokenize(stages[0]));
         if (cdTarget) {
           activeCwd = resolveShellPath(cdTarget, activeCwd, homeDir) || activeCwd;
           continue;
@@ -427,20 +417,6 @@ export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(
     return true;
   };
   return walk(command, cwd, 0);
-}
-
-/** Splits a shell command into command lists (`;`, `&&`, `||`, `&`, `\n`, `(...)`), each containing pipeline stage strings. */
-export function splitCommandLists(cmd) {
-  if (typeof cmd !== 'string' || !cmd.trim()) return [];
-  return splitTopLevel(cmd, 'lists').map((raw) => ({
-    raw,
-    stages: splitTopLevel(raw, 'pipeline'),
-  }));
-}
-
-/** Splits a shell command into flat trimmed stage strings across command-list and pipeline boundaries. */
-export function splitSegments(cmd) {
-  return splitCommandLists(cmd).flatMap((list) => list.stages);
 }
 
 /** Returns true if a single stage string contains an unquoted stdout redirection (`>`, `>>`, `>|`, `&>`, `&>>`, `1>`). */

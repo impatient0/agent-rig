@@ -14,11 +14,13 @@ import {
   ejectRepo,
   buildManagedAgentsBlock,
   resolveProfile,
-  buildCollectionDocsIndexBlock,
-  updateDocManagedDocsBlock,
   runCheckDocs,
   runReflowDocs,
 } from '../bin/rig.mjs';
+import {
+  buildCollectionDocsIndexBlock,
+  updateDocManagedDocsBlock,
+} from '../scripts/check-doc-links.mjs';
 
 const PRE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-commit');
 const PRE_MERGE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-merge-commit');

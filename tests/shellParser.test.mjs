@@ -3,14 +3,11 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {
   stripHeredocs,
-  maskQuotes,
   tokenize,
   stripWrappers,
   parseCdSegment,
   parseNestedCommand,
   extractSubshells,
-  splitCommandLists,
-  splitSegments,
   hasStdoutRedirect,
   resolveShellPath,
   traverseShellCommand,
@@ -38,7 +35,6 @@ test('tokenize handles quotes, escapes, adjacent quoted substrings, and command 
     tokenize(`FOO="bar baz" --rsh='ssh -p 2222' echo $(a | b) "escaped \\"quote\\""`),
     ['FOO=bar baz', '--rsh=ssh -p 2222', 'echo', '$(a | b)', 'escaped "quote"'],
   );
-  assert.equal(maskQuotes(`echo "ssh host" 'cat .env'`), 'echo "" ""');
 });
 
 test('stripWrappers strips env assignments and wrapper binaries', () => {
@@ -90,17 +86,17 @@ test('stripWrappers skips wrapper flags, option arguments, end-of-options --, an
 });
 
 test('parseCdSegment and parseNestedCommand handle wrappers and shell -c variants', () => {
-  assert.equal(parseCdSegment('cd -P .worktrees/feat-1'), '.worktrees/feat-1');
-  assert.equal(parseCdSegment('sudo -u root cd .worktrees/feat-1'), '.worktrees/feat-1');
-  assert.equal(parseCdSegment('cd -- -weird'), '-weird');
-  assert.equal(parseCdSegment('echo hi'), null);
+  assert.equal(parseCdSegment(tokenize('cd -P .worktrees/feat-1')), '.worktrees/feat-1');
+  assert.equal(parseCdSegment(tokenize('sudo -u root cd .worktrees/feat-1')), '.worktrees/feat-1');
+  assert.equal(parseCdSegment(tokenize('cd -- -weird')), '-weird');
+  assert.equal(parseCdSegment(tokenize('echo hi')), null);
 
-  assert.equal(parseNestedCommand('sudo bash -lc "sops -d a.yaml"'), 'sops -d a.yaml');
-  assert.equal(parseNestedCommand('sudo -u root env -i bash -c "cat .env"'), 'cat .env');
-  assert.equal(parseNestedCommand('command -p sh -c "git push"'), 'git push');
-  assert.equal(parseNestedCommand('sh -c "git push"'), 'git push');
-  assert.equal(parseNestedCommand('eval "cat .env"'), 'cat .env');
-  assert.equal(parseNestedCommand('bash script.sh'), null);
+  assert.equal(parseNestedCommand(tokenize('sudo bash -lc "sops -d a.yaml"')), 'sops -d a.yaml');
+  assert.equal(parseNestedCommand(tokenize('sudo -u root env -i bash -c "cat .env"')), 'cat .env');
+  assert.equal(parseNestedCommand(tokenize('command -p sh -c "git push"')), 'git push');
+  assert.equal(parseNestedCommand(tokenize('sh -c "git push"')), 'git push');
+  assert.equal(parseNestedCommand(tokenize('eval "cat .env"')), 'cat .env');
+  assert.equal(parseNestedCommand(tokenize('bash script.sh')), null);
 });
 
 test('extractSubshells extracts $(...) and backticks outside single quotes', () => {
@@ -119,19 +115,25 @@ test('hasStdoutRedirect detects stdout redirections while ignoring stderr and qu
   assert.equal(hasStdoutRedirect('sops -d secrets.sops.yaml 1>out.yaml'), true);
 });
 
-test('splitCommandLists and splitSegments separate command lists from pipeline stages and respect grouping', () => {
+test('traverseShellCommand separates command lists from pipeline stages, respects grouping, quotes, and comments', () => {
   const cmd = [
     'cd .worktrees/a && sops -d secrets.sops.yaml | jq . > /dev/null; (cat .env |& grep -q KEY)',
     'echo "a && b | c" # comment with | and ;',
   ].join('\n');
 
-  const lists = splitCommandLists(cmd);
-  assert.equal(lists.length, 4);
-  assert.deepEqual(lists[0].stages, ['cd .worktrees/a']);
-  assert.deepEqual(lists[1].stages, ['sops -d secrets.sops.yaml', 'jq . > /dev/null']);
-  assert.deepEqual(lists[2].stages, ['cat .env', 'grep -q KEY']);
-  assert.deepEqual(tokenize(lists[3].stages[0]), ['echo', 'a && b | c']);
-  assert.equal(splitSegments('a && b | c; d').length, 4);
+  const stages = [];
+  traverseShellCommand(cmd, '/repo', (stage) => {
+    stages.push({ raw: stage.raw, tokens: stage.tokens, cwd: stage.cwd, isPiped: stage.isPiped });
+    return true;
+  });
+
+  assert.deepEqual(stages, [
+    { raw: 'sops -d secrets.sops.yaml', tokens: ['sops', '-d', 'secrets.sops.yaml'], cwd: path.resolve('/repo/.worktrees/a'), isPiped: true },
+    { raw: 'jq . > /dev/null', tokens: ['jq', '.', '>', '/dev/null'], cwd: path.resolve('/repo/.worktrees/a'), isPiped: false },
+    { raw: 'cat .env', tokens: ['cat', '.env'], cwd: path.resolve('/repo/.worktrees/a'), isPiped: true },
+    { raw: 'grep -q KEY', tokens: ['grep', '-q', 'KEY'], cwd: path.resolve('/repo/.worktrees/a'), isPiped: false },
+    { raw: 'echo "a && b | c"', tokens: ['echo', 'a && b | c'], cwd: path.resolve('/repo/.worktrees/a'), isPiped: false },
+  ]);
 });
 
 test('resolveShellPath expands ~ and ~/ against homeDir and resolves relative paths against cwd', () => {

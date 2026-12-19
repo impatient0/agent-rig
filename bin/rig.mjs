@@ -1,23 +1,23 @@
 #!/usr/bin/env node
 // CLI for agent-rig:
-//   rig install [--harnesses antigravity,claude,...] [--detected] [--home <dir>] [--force]
+//   rig install [--harnesses antigravity,claude,codex,cursor] [--detected] [--home <dir>] [--force]
 //   rig update [--all] [--repo <target-dir>] [--home <dir>] [--harness <id>]
 //   rig profile [list] [--json]
 //   rig profile use <profile-name>
 //   rig profile set <role> <model> [--effort <low|medium|high|max>] [--subagent-model <selector>] [--profile <name>] [--harness <id>]
 //   rig model resolve <role> [--harness <id>] [--profile <name>] [--json]
-//   rig init [<target-dir>] [--self-contained] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>]
+//   rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>] [--home <dir>]
 //   rig attach [<target-dir>] [--home <dir>] [--force]
 //   rig eject [<target-dir>] [--home <dir>]
 //   rig hook pre-commit [<target-dir>]
 //   rig verify-stamp [<target-dir>] [--harness <id>] [--home <dir>] [--json]
-//   rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--home <dir>] [--json]
+//   rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]
 //   rig allow remote --list [<target-dir>] [--home <dir>] [--json]
-//   rig allow remote --revoke <host> [<target-dir>] [--home <dir>] [--json]
-//   rig allow remote --clear [<target-dir>] [--home <dir>] [--json]
+//   rig allow remote --revoke <host> [<target-dir>] [--json]
+//   rig allow remote --clear [<target-dir>] [--json]
 //   rig check-docs [<target-dir>] [--fix]
 //   rig reflow-docs [<target-dir>] [--check]
-//   rig status [<target-dir>]
+//   rig status [<target-dir>] [--home <dir>]
 
 import {
   cpSync,
@@ -4033,8 +4033,6 @@ export function statusRepo(targetDir = process.cwd(), { homeDir = homedir(), rig
       local: hooksLocal,
       global: hooksGlobal,
     },
-    skillsPresent: skillsEffective,
-    hooksPresent: hooksEffective,
   };
 }
 
@@ -4528,6 +4526,13 @@ export function parseCliArgs(argv, valueFlags = []) {
   return { positionals, options };
 }
 
+const ALLOW_REMOTE_USAGE = [
+  '  rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]',
+  '  rig allow remote --list [<target-dir>] [--home <dir>] [--json]',
+  '  rig allow remote --revoke <host> [<target-dir>] [--json]',
+  '  rig allow remote --clear [<target-dir>] [--json]',
+].join('\n');
+
 async function main() {
   const args = process.argv.slice(2);
   const cmd = args[0] ?? 'help';
@@ -4753,31 +4758,27 @@ async function main() {
 
     const scope = args[1];
     if (scope !== 'remote') {
-      console.error(
-        `Unknown allow scope: ${scope || '(none)'}. Usage:\n` +
-          `  rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]\n` +
-          `  rig allow remote --list [<target-dir>] [--home <dir>] [--json]\n` +
-          `  rig allow remote --revoke <host> [<target-dir>] [--json]\n` +
-          `  rig allow remote --clear [<target-dir>] [--json]`,
-      );
+      console.error(`Unknown allow scope: ${scope || '(none)'}. Usage:\n${ALLOW_REMOTE_USAGE}`);
       process.exit(1);
     }
 
     const rest = args.slice(2);
-    const json = rest.includes('--json');
+    let json = false;
     let homeDir = homedir();
     let ttlStr = null;
     let permanent = false;
     let listMode = false;
     let clearMode = false;
     let revokeHost = null;
-    let repoDir = null;
     const positional = [];
 
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i];
-      if (a === '--json') continue;
-      if (a === '--list' || a === '-l') {
+      if (a === '--json') {
+        json = true;
+        continue;
+      }
+      if (a === '--list') {
         listMode = true;
         continue;
       }
@@ -4789,60 +4790,43 @@ async function main() {
         permanent = true;
         continue;
       }
-      if (a === '--home' && rest[i + 1]) {
-        homeDir = path.resolve(rest[++i]);
+      if (a === '--home' || a.startsWith('--home=')) {
+        const val = a === '--home' ? rest[++i] : a.slice('--home='.length);
+        if (!val) {
+          console.error(`rig allow remote: Missing value for --home.\nUsage:\n${ALLOW_REMOTE_USAGE}`);
+          process.exit(1);
+        }
+        homeDir = path.resolve(val);
         continue;
       }
-      if (a.startsWith('--home=')) {
-        homeDir = path.resolve(a.slice('--home='.length));
+      if (a === '--ttl' || a.startsWith('--ttl=')) {
+        const val = a === '--ttl' ? rest[++i] : a.slice('--ttl='.length);
+        if (!val) {
+          console.error(`rig allow remote: Missing value for --ttl.\nUsage:\n${ALLOW_REMOTE_USAGE}`);
+          process.exit(1);
+        }
+        ttlStr = val;
         continue;
       }
-      if (a === '--repo' && rest[i + 1]) {
-        repoDir = rest[++i];
+      if (a === '--revoke' || a.startsWith('--revoke=')) {
+        const val = a === '--revoke' ? rest[++i] : a.slice('--revoke='.length);
+        if (!val) {
+          console.error(`rig allow remote: Missing value for --revoke.\nUsage:\n${ALLOW_REMOTE_USAGE}`);
+          process.exit(1);
+        }
+        revokeHost = val;
         continue;
       }
-      if (a.startsWith('--repo=')) {
-        repoDir = a.slice('--repo='.length);
-        continue;
+      if (a.startsWith('-')) {
+        console.error(`rig allow remote: Unknown option '${a}'.\nUsage:\n${ALLOW_REMOTE_USAGE}`);
+        process.exit(1);
       }
-      if (a === '--ttl' && rest[i + 1]) {
-        ttlStr = rest[++i];
-        continue;
-      }
-      if (a.startsWith('--ttl=')) {
-        ttlStr = a.slice('--ttl='.length);
-        continue;
-      }
-      if (a === '--revoke' && rest[i + 1]) {
-        revokeHost = rest[++i];
-        continue;
-      }
-      if (a.startsWith('--revoke=')) {
-        revokeHost = a.slice('--revoke='.length);
-        continue;
-      }
-      if (!a.startsWith('-')) {
-        positional.push(a);
-      }
-    }
-
-    // Support natural subcommand aliases: `list`, `clear`, `revoke <host>`
-    if (!listMode && !clearMode && !revokeHost && positional.length > 0) {
-      if (positional[0] === 'list') {
-        listMode = true;
-        positional.shift();
-      } else if (positional[0] === 'clear') {
-        clearMode = true;
-        positional.shift();
-      } else if (positional[0] === 'revoke' && positional[1]) {
-        revokeHost = positional[1];
-        positional.splice(0, 2);
-      }
+      positional.push(a);
     }
 
     try {
       if (listMode) {
-        const targetDir = repoDir || positional[0] || process.cwd();
+        const targetDir = positional[0] || process.cwd();
         const res = listAllowedRemotes(targetDir, { homeDir });
         if (json) {
           console.log(JSON.stringify(res, null, 2));
@@ -4869,7 +4853,7 @@ async function main() {
       }
 
       if (clearMode) {
-        const targetDir = repoDir || positional[0] || process.cwd();
+        const targetDir = positional[0] || process.cwd();
         const res = clearRemoteHosts(targetDir);
         if (json) {
           console.log(JSON.stringify(res, null, 2));
@@ -4880,7 +4864,7 @@ async function main() {
       }
 
       if (revokeHost) {
-        const targetDir = repoDir || positional[0] || process.cwd();
+        const targetDir = positional[0] || process.cwd();
         const res = revokeRemoteHost(targetDir, revokeHost);
         if (json) {
           console.log(JSON.stringify(res, null, 2));
@@ -4894,17 +4878,11 @@ async function main() {
 
       const hostArg = positional[0];
       if (!hostArg) {
-        console.error(
-          `Usage:\n` +
-            `  rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]\n` +
-            `  rig allow remote --list [<target-dir>] [--home <dir>] [--json]\n` +
-            `  rig allow remote --revoke <host> [<target-dir>] [--json]\n` +
-            `  rig allow remote --clear [<target-dir>] [--json]`,
-        );
+        console.error(`Usage:\n${ALLOW_REMOTE_USAGE}`);
         process.exit(1);
       }
 
-      const targetDir = repoDir || positional[1] || process.cwd();
+      const targetDir = positional[1] || process.cwd();
       if (ttlStr && permanent) {
         throw new Error('Cannot combine --ttl and --permanent.');
       }
@@ -4975,22 +4953,21 @@ async function main() {
   }
 
   console.log(`Usage:
-  rig install [--harnesses antigravity,claude,codex,cursor] [--detected] [--force]
+  rig install [--harnesses antigravity,claude,codex,cursor] [--detected] [--home <dir>] [--force]
   rig update [--all] [--repo <target-dir>] [--home <dir>] [--harness <id>]
   rig profile [list] [--json]
   rig profile use <profile-name>
   rig profile set <role> <model> [--effort <low|medium|high|max>] [--subagent-model <selector>] [--profile <name>] [--harness <id>]
   rig model resolve <role> [--harness <id>] [--profile <name>] [--json]
-  rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>]
+  rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>] [--home <dir>]
   rig attach [<target-dir>] [--home <dir>] [--force]
   rig eject [<target-dir>] [--home <dir>]
   rig hook pre-commit [<target-dir>]
   rig verify-stamp [<target-dir>] [--harness <id>] [--home <dir>] [--json]
-  rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]
-  rig allow remote --list | --revoke <host> | --clear [<target-dir>] [--json]
+${ALLOW_REMOTE_USAGE}
   rig check-docs [<target-dir>] [--fix]
   rig reflow-docs [<target-dir>] [--check]
-  rig status [<target-dir>]`);
+  rig status [<target-dir>] [--home <dir>]`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

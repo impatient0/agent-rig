@@ -421,3 +421,46 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     repo.cleanup();
   }
 });
+
+test('refuses edits to .rig/deny and .rig/deny.local in rigged main checkout and worktrees', () => {
+  const rigged = makeRepoWithWorktree();
+  const unrigged = makeRepoWithWorktree({ rigged: false });
+  try {
+    for (const dir of [rigged.root, rigged.wt]) {
+      for (const rel of ['.rig/deny', '.rig/deny.local']) {
+        const target = path.join(dir, rel);
+        const reason = checkEditTarget(target, { cwd: dir, harness: 'antigravity' });
+        assert.ok(reason, `expected deny for ${target}`);
+        assert.match(reason, /managed directly by the user/);
+      }
+    }
+
+    const agyDeny = spawnSync(process.execPath, [HOOK, '--harness=antigravity'], {
+      input: JSON.stringify({
+        workspacePaths: [rigged.wt],
+        toolCall: { name: 'edit_file', args: { Path: path.join(rigged.wt, '.rig/deny') } },
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(agyDeny.status, 0);
+    assert.equal(JSON.parse(agyDeny.stdout).decision, 'deny');
+
+    const claudeDeny = spawnSync(process.execPath, [HOOK, '--harness=claude'], {
+      input: JSON.stringify({
+        cwd: rigged.wt,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Write',
+        tool_input: { file_path: path.join(rigged.wt, '.rig/deny.local') },
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(claudeDeny.status, 0);
+    assert.equal(JSON.parse(claudeDeny.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+    // Unrigged repositories remain unaffected by global hooks
+    assert.equal(checkEditTarget(path.join(unrigged.root, '.rig/deny'), { cwd: unrigged.root }), null);
+  } finally {
+    rigged.cleanup();
+    unrigged.cleanup();
+  }
+});

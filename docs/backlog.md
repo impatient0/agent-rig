@@ -11,30 +11,16 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Do next
 <!-- High-leverage, unblocked, spec-complete items ready for immediate execution or dispatch (Open Decisions = 0, identified Core files, and verification command). -->
 
-- **Fix `bin/rig.mjs` pre-commit collection index bypass, `statusRepo` global asset fabrication, CLI positional flag misbinding, POSIX XDG stamp check, and remaining `rigRoot`/`homeDir` forwarding:**
-  In `bin/rig.mjs`, `runPreCommitHook` (`lines 4029–4152`) nests the collection `README.md` (`docs/`) `AGENT-RIG:DOCS` check inside `if (agentsLine)` (skipping collection index validation whenever `AGENTS.md` is not staged), skips validation if `AGENT-RIG:START..END` is deleted from `AGENTS.md`, and drops `homeDir`/`rigRoot` at `lines 4052–4053`.
-  Furthermore, `statusRepo` (`lines 3901, 3916–3934`) drops `{ rigRoot }` on `isSelfContainedRepo` and fabricates `skills.global` and `hooks.global` from `rigRoot` when zero harnesses are installed in `homeDir` (masking a `harness: 'antigravity'` typo in `tests/cli.test.mjs:2383`), four ad-hoc `args.find` positional parsers in `main()` (`lines 4543, 4586, 4602, 4611, 4836, 4845, 4854`) misbind `--harness <id>` or `--home <dir>` values as `<target-dir>`, `.rig/hooks/pre-commit` and `.rig/hooks/pre-merge-commit` POSIX fallbacks ignore `${XDG_CACHE_HOME:-~/.cache}/agent-rig/verified/` stamps, `attachRepo` (`lines 3208–3217`) omits `.rig/rules/AGENTS.md` ([`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md) Decision 4), and `initRepo` (`lines 3297–3319`), `installForClaude` (`line 1424`), and `fallbackVerifyStampPath` (`lines 4296–4304`) drop explicit `rigRoot` or `homeDir: false`.
-  Un-nest collection `README.md` checks and guard against `AGENT-RIG:START..END` deletion in `runPreCommitHook`, report `skills.global`/`hooks.global` strictly from actual installed harnesses (and fix `tests/cli.test.mjs:2383`), extract one shared option-aware CLI positional parser in `bin/rig.mjs`, check XDG cache stamps in `.rig/hooks/pre-commit` and `.rig/hooks/pre-merge-commit` POSIX fallbacks, vendor `.rig/rules/AGENTS.md` in `attachRepo`, and forward `rigRoot`/`homeDir` consistently.
+- **Handle `--help`/`-h` in `rig allow remote` and align `checkRigAllowMutation` with canonical flags (`--help`, removed `-l`/`--repo`/positional `list`):**
+  In `bin/rig.mjs` (`lines 4775–4825`), `rig allow remote` rejects unknown `-*` flags (so `--help`/`-h` exits 1 as an unknown option rather than printing usage cleanly), while `checkRigAllowMutation` (`hooks/guard-remote-mutation.mjs:181–202`) short-circuits to read-only allow whenever `hasHelpFlag` is true or when removed aliases (`-l`, `--repo`, or positional `list`) appear — creating a live guard bypass where `rig allow remote list` bypasses the guard while `bin/rig.mjs` allowlists a host named `list`, and where `rig allow remote prod-box --help` or `rig allow remote --clear --help` bypasses mutating-flag checks.
+  Handle `--help`/`-h` in `bin/rig.mjs` `rig allow remote` (printing usage and exiting 0 without mutating), restrict `hasHelpFlag` in `checkRigAllowMutation` so it never overrides `hasMutateFlag` or positional host arguments, remove the dead `-l`, `--repo`, and positional `list` read-only branches from `checkRigAllowMutation`, and add regression tests in `tests/cli.test.mjs` and `tests/guard-remote-mutation.test.mjs`.
   Gear / Wave:
-  Gear 2, Wave 1. Core files:
-  `bin/rig.mjs`, `.rig/hooks/pre-commit`, `.rig/hooks/pre-merge-commit`, `tests/cli.test.mjs`, `tests/gitHooks.test.mjs`.
+  Gear 2. Core files:
+  `bin/rig.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
   Verification: `npm test && node bin/rig.mjs status`.
 
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
-
-- **Forward `homeDir` through `initRepo` to `resolveProfile` and isolate remaining `homeDir` test calls:**
-  In `bin/rig.mjs`, `initRepo` invokes `resolveProfile` without forwarding `homeDir`, so callers passing an explicit `homeDir` still fall back to `os.homedir()` for profile resolution unless `process.env.HOME` is overridden.
-  Additionally, `updateRepo` in `tests/docsIndexCollectionsAndDescriptions.test.mjs` and `checkRepoPendingUpdates` in `tests/guard-secret-exposure.test.mjs` omit `homeDir`.
-  Forward `homeDir` to `resolveProfile` in `initRepo` (`bin/rig.mjs`) and pass explicit temporary `homeDir` directories in both test files.
-  Core files: `bin/rig.mjs`, `tests/docsIndexCollectionsAndDescriptions.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
-  Verification: `npm test`.
-
-- **Avoid reporting unchanged hydrated Markdown files in `updateRepo`'s `copied` array:**
-  In `bin/rig.mjs`, `updateRepo` calls `copyOrHydrateDir` and `writeHydratedFile`, which unconditionally push hydrated `.md` files (`skills/`, `agents/`, `rules/`) into `copied` even when the destination file is already byte-for-byte identical on disk (unlike `copyFileSafe`, which pushes unchanged files to `skipped`).
-  Compare hydrated output against existing destination contents before writing so direct `updateRepo()` calls on already up-to-date self-contained repositories classify unchanged files under `skipped` rather than `copied`.
-  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`.
-  Verification: `npm test`.
 
 - **Centralize `hook-io.mjs` rigged-repo and git-root helpers across `bin/rig.mjs` and `guard-main-checkout-edits.mjs` and remove duplicate `.rig/hooks/hook-io.mjs` vendoring:**
   Contrary to [`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md) Decision 2, `bin/rig.mjs` (`lines 64–116, 1894, 2248, 3066–3073, 3732–3739, 4004–4011`) and `hooks/guard-main-checkout-edits.mjs` (`lines 133–150`) duplicate `isRigHooksPath`, `isWorktreeRiggedRepo`, `isRiggedRepo`, and `resolveGitRoots` instead of importing them from `hooks/lib/hook-io.mjs`, and `bin/rig.mjs` (`lines 1722, 2366, 3598`) vendors an unused duplicate copy to `.rig/hooks/hook-io.mjs` while `initRepo` and `updateRepo` hardcode individual `copyFileSafe` calls instead of iterating `VENDORED_RIG_FILES`.
@@ -69,21 +55,6 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   In `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs`, `extractManagedAgentsBlock` (`line 39`) and `extractManagedDocsBlock` (`line 334`) still use substring `indexOf` instead of standalone-line marker matching, `parseDocFrontmatter` (`line 64`) does not strip trailing inline YAML `# comment` suffixes on unquoted booleans, the code-comment scan gate (`scripts/check-doc-links.mjs:856`) matches `*` inside non-comment glob strings in `codeRoots`, and both linters recognize only backtick fences rather than CommonMark tilde (`~~~`) fences.
   Harden these edge cases while preserving zero-relative-import standalone portability of `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs`, and add regression tests in `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`, and `tests/reflowDocs.test.mjs`.
   Core files: `scripts/build-agensi.mjs`, `scripts/check-doc-links.mjs`, `scripts/reflow-docs.mjs`, `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`, `tests/reflowDocs.test.mjs`.
-  Verification: `npm test`.
-
-- **Clean up undocumented `statusRepo` JSON alias keys, `rig allow remote` flag/positional aliases, and CLI usage `[--home <dir>]` parity:**
-  In `bin/rig.mjs`, reconcile undocumented `skillsPresent`/`hooksPresent` duplicate fields in `statusRepo` (`lines 3968–3969`) and undocumented `-l`, `--repo`, and positional `list`/`clear`/`revoke <host>` aliases in `rig allow remote` (`lines 4657–4718`) by removing unapproved aliases (updating `tests/cli.test.mjs` directly) or documenting and testing intentional CLI flags in [`AGENTS.md`](../AGENTS.md), and sync `[--home <dir>]` across CLI usage help strings (`lines 4862–4877`).
-  Gear / Wave:
-  Gear 2 (sequence after Wave 2 `bin/rig.mjs` slices).
-  Core files: `bin/rig.mjs`, `AGENTS.md`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
-  Verification: `npm test`.
-
-- **Handle `--help`/`-h` in `rig allow remote` and stop `checkRigAllowMutation` from bypassing mutating flags or hosts on `--help`:**
-  In `bin/rig.mjs` (`lines 4654–4704`), `rig allow remote` ignores unknown `-*` flags and never handles `--help` or `-h`, while `checkRigAllowMutation` (`hooks/guard-remote-mutation.mjs:181–184, 201`) short-circuits to read-only allow whenever `hasHelpFlag` is true, letting commands such as `rig allow remote prod-box --help` or `rig allow remote --clear --help` bypass the guard and mutate the allowlist.
-  Handle `--help`/`-h` in `bin/rig.mjs` `rig allow remote` (printing usage without mutating), restrict `hasHelpFlag` in `checkRigAllowMutation` so it never overrides `hasMutateFlag` or non-list positional host arguments, and add regression tests in `tests/cli.test.mjs` and `tests/guard-remote-mutation.test.mjs`.
-  Gear / Wave:
-  Gear 2 (sequence after Wave 1 `bin/rig.mjs` slice).
-  Core files: `bin/rig.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
   Verification: `npm test`.
 
 - **Fix `traverseShellCommand` uninspected nested-shell `explicitAllow` leak and piped-subshell `isPiped` detection:**
@@ -148,6 +119,13 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   Key trade-offs and open questions:
   which of `ground`, `handoff`, and `code-audit` should ship as standalone Free Tier packages, bundle under `dispatch/references/` in the Paid Flagship, or remain `rig`-only exclusions alongside `rig-update`;
   and whether `scripts/build-agensi.mjs` should implement true Markdown link-crawling per ADR 0003 Decision 2 or update ADR 0003 to formalize explicit per-skill `bundledRefs` manifests.
+
+- **Strict `<target-dir>` validation and non-`--list` `--home` handling in `rig allow remote`:**
+  In `hooks/lib/remote-allowlist.mjs` (`lines 102–108`), `getAllowedRemotesPath` calls `existingAncestor(dir, process.cwd())`, so passing a non-existent `<target-dir>` to `rig allow remote` silently walks up into the caller's git repository instead of failing;
+  meanwhile `bin/rig.mjs` (`lines 4793–4801`) accepts `--home <dir>` in all `rig allow remote` modes even though only `--list` forwards `{ homeDir }` to `listAllowedRemotes`.
+  Key trade-offs and open questions:
+  whether `rig allow remote` should validate `existsSync(targetDir)` at the CLI layer (keeping `existingAncestor` inside `getAllowedRemotesPath` for `hooks/guard-remote-mutation.mjs` shell-command paths) or tighten `getAllowedRemotesPath` itself;
+  and whether `rig allow remote` should reject `--home` outside `--list` (matching `ALLOW_REMOTE_USAGE`) or keep silently ignoring it for uniform CLI flag ergonomics.
 
 ## Waiting on an external trigger
 <!-- Blocked on an upstream release, real-world usage data, or a measured bottleneck; must state the trigger metric or event. -->

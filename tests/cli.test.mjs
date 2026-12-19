@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatS
 import { reflowMarkdown } from '../scripts/reflow-docs.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   RIG_ROOT,
   ROLES,
@@ -3236,6 +3237,106 @@ test('initRepo and installForClaude forward explicit rigRoot consistently', () =
     rmSync(customRigRoot, { recursive: true, force: true });
     rmSync(targetRepo, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('initRepo forwards explicit homeDir to resolveProfile and normalizes null/omitted/false homeDir', () => {
+  const explicitHome = mkdtempSync(path.join(tmpdir(), 'rig-init-explicit-home-'));
+  const envHome = mkdtempSync(path.join(tmpdir(), 'rig-init-env-home-'));
+  const brokenHome = mkdtempSync(path.join(tmpdir(), 'rig-init-broken-home-'));
+  const explicitRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-explicit-repo-'));
+  const attachedRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-attached-repo-'));
+  const omittedRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-omitted-repo-'));
+  const nullRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-null-repo-'));
+  const falseRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-false-repo-'));
+  const writeProfileCfg = (home, workerModel) => {
+    const cfgPath = path.join(home, '.config', 'agent-rig', 'config.json');
+    mkdirSync(path.dirname(cfgPath), { recursive: true });
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        activeProfiles: { claude: 'claude-custom' },
+        profiles: {
+          'claude-custom': {
+            harness: 'claude',
+            roles: {
+              architect: { model: 'claude-opus-5-5', subagentModel: 'opus', effort: 'high' },
+              worker: { model: workerModel, subagentModel: 'sonnet', effort: 'high' },
+              verifier: { model: 'claude-sonnet-5-5', subagentModel: 'sonnet', effort: 'medium' },
+              utility: { model: 'claude-haiku-5-5', subagentModel: 'haiku', effort: 'low' },
+            },
+          },
+        },
+      }),
+    );
+  };
+  try {
+    writeProfileCfg(explicitHome, 'claude-explicit-home-worker');
+    writeProfileCfg(envHome, 'claude-env-home-worker');
+    const brokenCfgPath = path.join(brokenHome, '.config', 'agent-rig', 'config.json');
+    mkdirSync(path.dirname(brokenCfgPath), { recursive: true });
+    writeFileSync(
+      brokenCfgPath,
+      JSON.stringify({
+        activeProfiles: { claude: 'claude-broken' },
+        profiles: {
+          'claude-broken': {
+            harness: 'claude',
+            roles: {},
+          },
+        },
+      }),
+    );
+
+    // 1. Explicit homeDir resolves custom profile without overriding process.env.HOME
+    initRepo(explicitRepo, { selfContained: true, worktrees: false, harness: 'claude', homeDir: explicitHome });
+    const explicitWorker = readFileSync(path.join(explicitRepo, '.claude/agents/worker.md'), 'utf8');
+    assert.ok(explicitWorker.includes('claude-explicit-home-worker'));
+    assert.ok(!explicitWorker.includes('claude-env-home-worker'));
+
+    // 2. Non-self-contained AGENTS.md resolveProfile call also forwards explicit homeDir
+    assert.throws(
+      () => initRepo(attachedRepo, { selfContained: false, worktrees: false, harness: 'claude', homeDir: brokenHome }),
+      /Profile claude-broken missing role definition for: architect/,
+    );
+
+    // 3. Omitted, null, and false homeDir in isolated HOME subprocess (never mutates host ~/.config/agent-rig/state.json)
+    const rigModuleUrl = pathToFileURL(path.join(RIG_ROOT, 'bin/rig.mjs')).href;
+    const script = [
+      `import { initRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `initRepo(${JSON.stringify(omittedRepo)}, { selfContained: true, worktrees: false, harness: 'claude' });`,
+      `initRepo(${JSON.stringify(nullRepo)}, { selfContained: true, worktrees: false, harness: 'claude', homeDir: null });`,
+      `initRepo(${JSON.stringify(falseRepo)}, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });`,
+    ].join('\n');
+    const subRes = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, HOME: envHome },
+      encoding: 'utf8',
+    });
+    assert.equal(subRes.status, 0, `${subRes.stdout}${subRes.stderr}`);
+
+    const omittedWorker = readFileSync(path.join(omittedRepo, '.claude/agents/worker.md'), 'utf8');
+    assert.ok(omittedWorker.includes('claude-env-home-worker'));
+
+    const nullWorker = readFileSync(path.join(nullRepo, '.claude/agents/worker.md'), 'utf8');
+    assert.ok(nullWorker.includes('claude-env-home-worker'));
+
+    const falseWorker = readFileSync(path.join(falseRepo, '.claude/agents/worker.md'), 'utf8');
+    assert.ok(falseWorker.includes('claude-sonnet-5-5'));
+    assert.ok(!falseWorker.includes('claude-env-home-worker'));
+
+    const envState = readRigState(envHome);
+    assert.ok(envState.initializedRepos.includes(omittedRepo));
+    assert.ok(envState.initializedRepos.includes(nullRepo));
+    assert.ok(!envState.initializedRepos.includes(falseRepo));
+  } finally {
+    rmSync(explicitHome, { recursive: true, force: true });
+    rmSync(envHome, { recursive: true, force: true });
+    rmSync(brokenHome, { recursive: true, force: true });
+    rmSync(explicitRepo, { recursive: true, force: true });
+    rmSync(attachedRepo, { recursive: true, force: true });
+    rmSync(omittedRepo, { recursive: true, force: true });
+    rmSync(nullRepo, { recursive: true, force: true });
+    rmSync(falseRepo, { recursive: true, force: true });
   }
 });
 

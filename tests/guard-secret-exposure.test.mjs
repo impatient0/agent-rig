@@ -292,7 +292,7 @@ test('end-to-end hook binary handles Antigravity and Claude Code payloads and CL
     rmSync(path.join(claudeRepo, '.rig/hooks/guard-secret-exposure.mjs'));
     spawnSync('git', ['-C', claudeRepo, 'add', '-A']);
     spawnSync('git', ['-C', claudeRepo, 'commit', '-qm', 'chore: remove hook']);
-    const pending = checkRepoPendingUpdates(claudeRepo, { harness: 'claude' });
+    const pending = checkRepoPendingUpdates(claudeRepo, { harness: 'claude', homeDir: fakeHome });
     assert.ok(pending.pendingFiles.some((f) => f.endsWith('.rig/hooks/guard-secret-exposure.mjs')));
     updateRepo(claudeRepo, { harness: 'claude', autoCommit: true, homeDir: fakeHome });
     assert.ok(existsSync(path.join(claudeRepo, '.rig/hooks/guard-secret-exposure.mjs')));

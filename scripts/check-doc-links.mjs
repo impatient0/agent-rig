@@ -34,17 +34,65 @@ export const MANAGED_DOCS_START = '<!-- AGENT-RIG:DOCS:START -->';
 export const MANAGED_DOCS_END = '<!-- AGENT-RIG:DOCS:END -->';
 const MANAGED_DOCS_HEADER = '<!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->';
 
-export function extractManagedAgentsBlock(content) {
+function updateFenceState(fence, line) {
+  const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, ''));
+  if (!m) return fence;
+  const char = m[1][0];
+  const length = m[1].length;
+  const rest = m[2];
+  if (!fence) {
+    if (char === '`' && rest.includes('`')) return null;
+    return { char, length };
+  }
+  if (char === fence.char && length >= fence.length && /^\s*$/.test(rest)) {
+    return null;
+  }
+  return fence;
+}
+
+function extractManagedBlock(content, startMarker, endMarker) {
   if (typeof content !== 'string') return { block: null, before: '', after: '', hasBlock: false };
-  const startIdx = content.indexOf(MANAGED_AGENTS_START);
-  if (startIdx === -1) return { block: null, before: content, after: '', hasBlock: false };
-  const endIdx = content.indexOf(MANAGED_AGENTS_END, startIdx + MANAGED_AGENTS_START.length);
-  if (endIdx === -1) return { block: null, before: content, after: '', hasBlock: false };
-  const fullEnd = endIdx + MANAGED_AGENTS_END.length;
+  const lines = content.split('\n');
+  let fence = null;
+  let offset = 0;
+  let startIdx = -1;
+  let endIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineStart = offset;
+    offset += line.length + 1;
+
+    const nextFence = updateFenceState(fence, line);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence) continue;
+
+    const trimmed = line.trim();
+    if (startIdx === -1) {
+      if (trimmed === startMarker) {
+        startIdx = lineStart + line.indexOf(startMarker);
+      }
+    } else if (trimmed === endMarker) {
+      endIdx = lineStart + line.indexOf(endMarker);
+      break;
+    }
+  }
+
+  if (startIdx === -1 || endIdx === -1) {
+    return { block: null, before: content, after: '', hasBlock: false };
+  }
+  const fullEnd = endIdx + endMarker.length;
   const block = content.slice(startIdx, fullEnd);
   const before = content.slice(0, startIdx);
   const after = content.slice(fullEnd);
   return { block, before, after, hasBlock: true };
+}
+
+export function extractManagedAgentsBlock(content) {
+  return extractManagedBlock(content, MANAGED_AGENTS_START, MANAGED_AGENTS_END);
 }
 
 export function parseDocFrontmatter(content) {
@@ -61,11 +109,11 @@ export function parseDocFrontmatter(content) {
     if (!keyMatch) continue;
     const key = keyMatch[1];
     let val = keyMatch[2].trim();
-    if (/^true$/i.test(val)) {
+    if (/^true(?:\s+#.*)?$/i.test(val)) {
       result[key] = true;
       continue;
     }
-    if (/^false$/i.test(val)) {
+    if (/^false(?:\s+#.*)?$/i.test(val)) {
       result[key] = false;
       continue;
     }
@@ -326,16 +374,7 @@ export function updateDocManagedDocsBlock(content, newBlock) {
 }
 
 export function extractManagedDocsBlock(content) {
-  if (typeof content !== 'string') return { block: null, before: '', after: '', hasBlock: false };
-  const startIdx = content.indexOf(MANAGED_DOCS_START);
-  if (startIdx === -1) return { block: null, before: content, after: '', hasBlock: false };
-  const endIdx = content.indexOf(MANAGED_DOCS_END, startIdx + MANAGED_DOCS_START.length);
-  if (endIdx === -1) return { block: null, before: content, after: '', hasBlock: false };
-  const fullEnd = endIdx + MANAGED_DOCS_END.length;
-  const block = content.slice(startIdx, fullEnd);
-  const before = content.slice(0, startIdx);
-  const after = content.slice(fullEnd);
-  return { block, before, after, hasBlock: true };
+  return extractManagedBlock(content, MANAGED_DOCS_START, MANAGED_DOCS_END);
 }
 
 export function mergeManagedAgentsFile(existingContent, managedBlock, defaultProjectContext = '', docsIndexBlock = undefined) {
@@ -525,17 +564,18 @@ function parseDoc(file, cfg) {
   const docPrefixRe = /^(?:docs|skills|agents|rules|\.claude|\.agents)\//;
 
   const frontmatterEnd = findFrontmatterEndLine(lines);
-  let inFence = false;
+  let fence = null;
   let inManagedBlock = false;
   let currentHeading = null;
   for (let i = 0; i < lines.length; i++) {
     if (i <= frontmatterEnd) continue;
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
+    const nextFence = updateFenceState(fence, line);
+    if (nextFence !== fence) {
+      fence = nextFence;
       continue;
     }
-    if (inFence) continue;
+    if (fence) continue;
     const trimmed = line.trim();
     if (trimmed === MANAGED_AGENTS_START || trimmed === MANAGED_DOCS_START) {
       inManagedBlock = true;
@@ -847,7 +887,7 @@ export function runCli(argv = process.argv.slice(2)) {
     const lines = readFileSync(file, 'utf8').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (!/(?:\/\/|#|\/\*|\*|<!--|--)/.test(line)) continue;
+      if (!/(?:\/\/|#|\/\*|^\s*\*|<!--|--)/.test(line)) continue;
       if (/check-doc-links:ignore/.test(line)) continue;
       for (const m of line.matchAll(DOC_REF_RE)) {
         const [raw, relPath, fragment] = m;

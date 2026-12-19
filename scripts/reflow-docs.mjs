@@ -49,13 +49,29 @@ function walk(target, out = []) {
   return out;
 }
 
+function updateFenceState(fence, line) {
+  const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, ''));
+  if (!m) return fence;
+  const char = m[1][0];
+  const length = m[1].length;
+  const rest = m[2];
+  if (!fence) {
+    if (char === '`' && rest.includes('`')) return null;
+    return { char, length };
+  }
+  if (char === fence.char && length >= fence.length && /^\s*$/.test(rest)) {
+    return null;
+  }
+  return fence;
+}
+
 function isStructural(line) {
   return (
     line.trim() === '' ||
     /^\s*#{1,6}\s/.test(line) ||
     /^\s*\|/.test(line) ||
     /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line) ||
-    /^\s*```/.test(line) ||
+    /^\s*(?:`{3,}|~{3,})/.test(line) ||
     /^\s*<!--/.test(line)
   );
 }
@@ -167,7 +183,7 @@ export function reflowMarkdown(src) {
   const lines = src.split('\n');
   const out = [];
   const frontmatterEnd = findFrontmatterEndLine(lines);
-  let inFence = false;
+  let fence = null;
   let inDocsBlock = false;
   let buf = [];
   let bufKind = null;
@@ -187,15 +203,18 @@ export function reflowMarkdown(src) {
       continue;
     }
 
-    if (!inDocsBlock && /^\s*```/.test(line)) {
-      flush();
-      inFence = !inFence;
-      out.push(line);
-      continue;
-    }
-    if (inFence) {
-      out.push(line);
-      continue;
+    if (!inDocsBlock) {
+      const nextFence = updateFenceState(fence, line);
+      if (nextFence !== fence) {
+        flush();
+        fence = nextFence;
+        out.push(line);
+        continue;
+      }
+      if (fence) {
+        out.push(line);
+        continue;
+      }
     }
 
     const trimmed = line.trim();

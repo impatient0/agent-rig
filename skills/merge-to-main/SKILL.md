@@ -24,7 +24,7 @@ in an unrigged repository, use standard git commands instead.
 1. **Inside the worktree:**
    Confirm the working tree is clean (`git status --short`) and record the branch name (`BRANCH=$(git symbolic-ref --short HEAD)`).
 2. **Inside the root checkout:**
-   Confirm you are on `main` (`git -C <root> symbolic-ref --short HEAD`), the working tree is clean (`git -C <root> status --short`), and no unresolved merge is in progress (`test ! -f "<root>/.git/MERGE_HEAD"`). *(If another session is mid-merge, stop and report rather than stacking merges).*
+   Confirm you are on `main` (`git -C <root> symbolic-ref --short HEAD`), the working tree is clean (`git -C <root> status --short`), and no unresolved merge is in progress (`test ! -f "<root>/.git/MERGE_HEAD"`). *(If another session is mid-merge, perform 1–2 bounded backoff waits of ~30s—for example via `schedule`—before stopping and escalating to the user, rather than stacking merges or immediately paging the human as a manual mutex).*
 3. **Optional remote pull:**
    If a remote tracking branch is configured, fast-forward `main` first (`git -C <root> pull --ff-only`).
 <!-- RIG:IF distribution=rig -->
@@ -41,6 +41,9 @@ in an unrigged repository, use standard git commands instead.
    ```bash
    git -C <root> merge --no-commit --no-ff "$BRANCH"
    ```
+<!-- RIG:IF harness=antigravity -->
+   Run git write commands in Steps 2 and 3 (`git merge`, `git commit`, `git worktree remove`, `git branch -d`) with `BypassSandbox: true` directly so `.git/ORIG_HEAD.lock`, `.git/index.lock`, `.git/packed-refs.lock`, and `.rig/hooks/pre-commit` execute cleanly without wasted `EROFS` retries (keep test verification runs inside the standard sandbox).
+<!-- RIG:ENDIF -->
 2. **Conflict Resolution Ownership:**
    If any check fails or merge conflicts occur, abort the merge immediately:
    ```bash

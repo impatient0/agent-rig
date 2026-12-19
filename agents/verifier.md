@@ -44,12 +44,12 @@ Inspect **only** these four artifacts in the target worktree:
 3. **The exact code diff** (`git diff <verify-base>..HEAD`).
 <!-- RIG:IF distribution=rig -->
 4. **Live verification output** by running the applicable verification command directly in the target worktree (plus `rig check-docs` and `rig reflow-docs --check` when Markdown files were touched):
-   when the repository's `AGENTS.md` or task brief defines path-scoped verification gates for distinct subsystems (for example, frontend vs. backend) and `<verify-base>..HEAD` touches only isolated subsystem(s) without modifying shared contracts, build roots, or cross-cutting config, run **only** the gate(s) covering those touched subsystems;
-   otherwise run the full verification gate.
+   when the repository's `AGENTS.md` defines path-scoped verification gates for distinct subsystems (for example, frontend vs. backend) and `<verify-base>..HEAD` touches only isolated subsystem(s) without modifying shared contracts, build roots, or cross-cutting config, run **only** the gate(s) covering those touched subsystems;
+   whenever `AGENTS.md` does **not** define path-scoped verification gates, run the **full** verification gate even if the task brief listed a narrower test command.
 <!-- RIG:ELSE -->
 4. **Live verification output** by running the applicable verification command directly in the target worktree (plus `node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check` when Markdown files were touched):
-   when the repository's `AGENTS.md` or task brief defines path-scoped verification gates for distinct subsystems (for example, frontend vs. backend) and `<verify-base>..HEAD` touches only isolated subsystem(s) without modifying shared contracts, build roots, or cross-cutting config, run **only** the gate(s) covering those touched subsystems;
-   otherwise run the full verification gate.
+   when the repository's `AGENTS.md` defines path-scoped verification gates for distinct subsystems (for example, frontend vs. backend) and `<verify-base>..HEAD` touches only isolated subsystem(s) without modifying shared contracts, build roots, or cross-cutting config, run **only** the gate(s) covering those touched subsystems;
+   whenever `AGENTS.md` does **not** define path-scoped verification gates, run the **full** verification gate even if the task brief listed a narrower test command.
 <!-- RIG:ENDIF -->
 
 Do **not** modify any files, stage changes, or create commits.
@@ -62,7 +62,8 @@ You may run read-only repository searches (such as `grep` or reading callers and
 Evaluate the diff against each check in order:
 
 1. **Spec & Scope Alignment:**
-   - Every acceptance criterion and invariant in the grounded task brief is implemented and tested.
+   - Every acceptance criterion and invariant in the grounded task brief is implemented and tested;
+     flag as a blocker if any brief-mandated requirement was silently skipped or punted into `Discovered Follow-Ups (Out of Scope)`.
    - The diff stays within the Task Brief's Core files, suggested files, and directly required in-repo callers, tests, and documentation, never exceeding scope explosion thresholds ($\le 2\times$ core files, or $\le 4$ files if 1 core file was listed, unless the Task Brief explicitly authorizes wider caller propagation).
    - Count only production source and configuration files toward this threshold;
      test files (`tests/`, `*.test.*`, `*.spec.*`) and documentation (`docs/`, `README.md`) are exempt, matching [`agents/worker.md`](worker.md).
@@ -75,9 +76,9 @@ Evaluate the diff against each check in order:
      trailers are required only for meaningful behavioral, fallback, or edge-case judgment calls (positive examples: silent fallback vs. throwing on an I/O error, default timeout/retry limits, or input precedence).
    - **Routine coding mechanics are exempt:**
      never flag private helper extraction, local identifier naming, or unit test fixture and assertion structure as undeclared unmandated calls (negative examples).
-   - Contractual, architectural, governed contract, schema, or user-visible behavioral changes cannot be declared as unmandated calls;
+   - Contractual, architectural, governed contract, schema, or user-visible behavioral changes—including altering public tool, API, or CLI parameter defaults, changing HTTP or error status codes, or altering live retry and exception-swallowing semantics—cannot be declared as unmandated calls (or hidden under `Unmandated-call: none`);
      they require prior authorization or halting under Stop Trigger #2.
-     Flag any attempt to smuggle architectural or contract forks into trailers as a blocker.
+     Flag any attempt to smuggle architectural, contract, or public-behavior forks into trailers as a blocker (`VERDICT: FAIL`).
 3. **Human-Gated Boundary Compliance:**
    - Inspect active human-in-the-loop gates under `rules/` (such as [`rules/ui-change-gate.md`](../rules/ui-change-gate.md) and [`rules/contract-change-gate.md`](../rules/contract-change-gate.md)).
    - Verify that zero files governed by active gates were modified unless explicitly authorized in the task brief.

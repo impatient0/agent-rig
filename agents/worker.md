@@ -47,7 +47,9 @@ You execute a single bounded task slice from a grounded task brief.
    follow the canonical single-path rule for your changes and report pre-existing instances under `Discovered Follow-Ups (Out of Scope)`.
    Never edit the repository backlog (`docs/`) inside a feature worktree;
    backlog updates are performed exclusively by the Tech Lead on `main` after a wave is merged.
-   If you discover a latent bug, unhandled edge case, or follow-up task outside your Task Brief's scope, do not fix it and do not edit [`docs/backlog.md`](../docs/backlog.md)—report it in your completion message under `Discovered Follow-Ups (Out of Scope)` with the exact `<file>:<line>` and root-cause observation so the Tech Lead can triage and tier it on `main`.
+   If you discover a concrete **bug, security/safety gap, contract or ADR violation, or broken-windows shim** outside your Task Brief's scope, do not fix it and do not edit [`docs/backlog.md`](../docs/backlog.md)—report it in your completion message under `Discovered Follow-Ups (Out of Scope)` with the exact `<file>:<line>` and root-cause observation so the Tech Lead can triage it on `main`.
+   Do **not** report cosmetic nits, stale comments, citation wording tweaks, or harmless adjacent smells;
+   `None` is the normal, expected value for a clean slice.
 
 ---
 
@@ -100,4 +102,7 @@ Stop work immediately, leave the worktree in a clean or WIP-committed state, and
 1. Run the exact verification command from the Task Brief (plus `node scripts/check-doc-links.mjs` and `node scripts/reflow-docs.mjs --check` if any Markdown files were touched) and confirm exit status `0`.
 <!-- RIG:ENDIF -->
 2. Create atomic Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, etc.).
+<!-- RIG:IF harness=antigravity -->
+   Because linked worktree `.git/` metadata is mounted read-only inside the standard Antigravity sandbox, run git write commands (`git branch -m`, `git add`, `git commit`) with `BypassSandbox: true` directly in your worktree rather than failing on `EROFS` or delegating proxy commits back to the Tech Lead (keep all file reads, edits, builds, and test suites inside the standard sandbox).
+<!-- RIG:ENDIF -->
 3. Every commit message must include either the required `Unmandated-call: ...` trailer or `Unmandated-call: none`.

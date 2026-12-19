@@ -167,17 +167,41 @@ If the Verifier returns `VERDICT: FAIL`, send the specific `[BLOCKER]` items bac
 
 ---
 
-## Step 5 — Post-Wave Attribution Report (3-Slice Cap)
+## Step 5 — Wave Cadence, Context Circuit Breaker & Follow-Up Discipline
 
-After at most **3 completed slices**, pause and present a concise attribution report to the user before starting another wave:
+Two execution cadences govern how waves advance once Cold Verifier checks complete:
+
+1. **Default Interactive `/dispatch` (3-Slice Attribution Cap):**
+   After at most **3 completed slices** (or any wave with a non-`none` `Unmandated-call:`, Stop Trigger, or live-ops gate), pause before merging and present a concise attribution report to the user before starting another wave.
+2. **`Green-Light Auto-Advance` (explicitly opted into by the user or a [`skills/handoff/SKILL.md`](../handoff/SKILL.md) prompt):**
+   When executing a grounded (`Open Decisions = 0`) multi-wave plan (up to **~6–7 Gear 2 slices** per session), automatically merge each completed wave via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) and advance to the next planned wave without pausing **if and only if every slice in the wave satisfies all five green-light conditions**:
+   - Cold Verifier returned `VERDICT: PASS` (with zero unresolved blockers);
+   - **every commit in the wave carries `Unmandated-call: none`** (zero unmandated behavioral, fallback, or edge-case calls);
+   - zero Worker Stop Triggers fired;
+   - zero attached live-ops or manual smoke gates require operator execution;
+   - zero `live`-severity bugs or regressions were exposed by the wave. **Hard Pause Trigger:**
+     If **any** slice in the wave carries a non-`none` `Unmandated-call:` trailer, hits a Stop Trigger, triggers a live-ops gate, or exposes a `live` regression, **halt immediately before `/merge-to-main`** and present the focused attribution report so the user explicitly reviews those exact calls before they land on `main`.
+3. **Mid-Run Context Circuit Breaker:**
+   If the orchestrator has absorbed `>= 2` heavy detours (Verifier `FAIL` remediation rounds or Stop Trigger investigations) or reached the ~6–7 slice session cap with more planned waves remaining, finish landing the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for the remaining slices rather than degrading into high context.
+<!-- RIG:IF harness=antigravity -->
+   Before launching a new wave in Antigravity, you may check the latest `PLANNER_RESPONSE` token total (`input_tokens + cache_read_tokens`) in `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl` (directly readable inside the standard sandbox, falling back silently to the structural slice/detour caps above if unavailable);
+   if live context exceeds **`250k` tokens**, land the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for remaining waves.
+<!-- RIG:ENDIF -->
+4. **Follow-Up Triage & Zero-Silent-Drop Reconciliation:**
+   - Recommend an immediate in-session follow-up wave **only** for **`live` bugs or regressions** exposed or introduced by the current wave.
+   - Never spin up follow-up waves for `latent` rough edges, `dead in prod` items, or cosmetic nits;
+     route them to [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) for subsystem-scoped coalescing or explicit dismissal.
+   - Account for **100%** of Worker-reported `Discovered Follow-Ups (Out of Scope)` items in the wave and wrap-up reports (`Fixed in follow-up`, `Coalesced / Queued in docs/backlog.md`, or `Dismissed (<1-line reason>)`) so zero discoveries are silently dropped.
+
+Every wave report (whether paused mid-run or summarized at completion) includes:
 - Slices completed (branch names and commit SHAs).
 - Cold Verifier verdict and findings.
 - Consolidated table of every `Unmandated-call:` trailer across the wave so the user can approve or revert any judgment call in seconds.
-- Any `Discovered Follow-Ups (Out of Scope)` (`<file>:<line> — <observation>`) reported by Workers during implementation.
+- Any `Discovered Follow-Ups (Out of Scope)` (`<file>:<line> — <observation>`) reported by Workers during implementation and their disposition.
 
 Workers remain on hold in their worktrees until each slice is merged into `main` via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md);
 only after a slice is committed to `main` is its worktree removed and its Worker subagent terminated.
-Once the wave is merged to `main`, the Tech Lead runs [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) (or applies its backlog step directly on `main`) to prune completed slices, promote any `Gated` items they unblocked, and tier any `Discovered Follow-Ups` in [`docs/backlog.md`](../../docs/backlog.md).
+Once the wave (or final green-light wave) is merged to `main`, the Tech Lead runs [`skills/wrap-up/SKILL.md`](../wrap-up/SKILL.md) (or applies its backlog step directly on `main`) to prune completed slices, promote any `Gated` items they unblocked, and coalesce or dismiss any `Discovered Follow-Ups` in [`docs/backlog.md`](../../docs/backlog.md).
 
 ---
 

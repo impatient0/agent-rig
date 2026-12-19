@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import {
   buildAgensiSkills,
   buildSkillPackage,
+  createZipArchive,
   verifySkillPackage,
   stripAgentFrontmatter,
   generateBuyerReadme,
@@ -52,6 +61,15 @@ test('buildAgensiSkills builds all five standalone skill packages into outDir wi
     const secDir = path.join(tmp, 'secure-credential-handoff');
     assert.equal(existsSync(path.join(secDir, 'references')), false);
     assert.equal(existsSync(path.join(secDir, 'scripts')), false);
+
+    // doc-audit and wrap-up bundle scripts without unlinked repo-specific ADR 0001
+    for (const skill of ['doc-audit', 'wrap-up']) {
+      const dir = path.join(tmp, skill);
+      assert.equal(existsSync(path.join(dir, 'references/0001-record-architecture-decisions.md')), false);
+      assert.equal(existsSync(path.join(dir, 'references')), false);
+      assert.ok(existsSync(path.join(dir, 'scripts/check-doc-links.mjs')));
+      assert.ok(existsSync(path.join(dir, 'scripts/reflow-docs.mjs')));
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -286,6 +304,139 @@ test('rig-onboard preserves ./templates/ markdown links for starter templates in
     assert.ok(content.includes('[`templates/AGENTS.md`](./templates/AGENTS.md)'));
     assert.ok(content.includes('[`templates/docs/backlog.md`](./templates/docs/backlog.md)'));
     assert.ok(content.includes('[`templates/docs/adr/0001-record-architecture-decisions.md`](./templates/docs/adr/0001-record-architecture-decisions.md)'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('dispatch rewrites only genuine bundledRef links and never routes other SKILL.md links to merge-to-main.md', () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rig-dispatch-fidelity-'));
+  try {
+    buildSkillPackage('dispatch', { outDir: tmp, rigRoot: RIG_ROOT });
+    const dispatchDir = path.join(tmp, 'dispatch');
+
+    // Genuine merge-to-main links rewrite to merge-to-main.md
+    const skillMd = readFileSync(path.join(dispatchDir, 'SKILL.md'), 'utf8');
+    assert.ok(skillMd.includes('[`skills/merge-to-main/SKILL.md`](./references/merge-to-main.md)'));
+    assert.ok(skillMd.includes('`skills/ground/SKILL.md`'));
+    assert.equal(skillMd.includes('[`skills/ground/SKILL.md`]('), false);
+    assert.ok(skillMd.includes('`skills/wrap-up/SKILL.md`'));
+    assert.equal(skillMd.includes('[`skills/wrap-up/SKILL.md`]('), false);
+
+    // Every non-self unbundled SKILL.md cited in references/AGENTS.md stays inline code
+    const agentsMd = readFileSync(path.join(dispatchDir, 'references/AGENTS.md'), 'utf8');
+    assert.ok(agentsMd.includes('[`skills/merge-to-main/SKILL.md`](./merge-to-main.md)'));
+    for (const unbundled of [
+      'skills/ground/SKILL.md',
+      'skills/handoff/SKILL.md',
+      'skills/doc-audit/SKILL.md',
+      'skills/code-audit/SKILL.md',
+      'skills/rig-onboard/SKILL.md',
+      'skills/wrap-up/SKILL.md',
+      'skills/rig-update/SKILL.md',
+      'skills/secure-credential-handoff/SKILL.md',
+    ]) {
+      assert.ok(agentsMd.includes(`\`${unbundled}\``), `Expected inline code for ${unbundled}`);
+      assert.equal(
+        agentsMd.includes(`[\`${unbundled}\`](`),
+        false,
+        `Unexpected markdown link for unbundled ${unbundled}`,
+      );
+    }
+
+    // Same-dir relative link inside references/verifier.md still resolves via repo-relative path
+    const verifierMd = readFileSync(path.join(dispatchDir, 'references/verifier.md'), 'utf8');
+    assert.ok(verifierMd.includes('[`agents/worker.md`](./worker.md)'));
+    assert.ok(verifierMd.includes('[`rules/AGENTS.md`](./AGENTS.md)'));
+    assert.ok(verifierMd.includes('[`skills/dispatch/SKILL.md`](../SKILL.md)'));
+
+    // field-notes.md keeps genuine merge-to-main link and unwraps other SKILL.md links
+    const fieldNotesMd = readFileSync(path.join(dispatchDir, 'references/field-notes.md'), 'utf8');
+    assert.ok(fieldNotesMd.includes('[`skills/merge-to-main/SKILL.md`](./merge-to-main.md)'));
+    for (const unbundled of [
+      'skills/secure-credential-handoff/SKILL.md',
+      'skills/ground/SKILL.md',
+      'skills/code-audit/SKILL.md',
+    ]) {
+      assert.equal(
+        fieldNotesMd.includes(`[\`${unbundled}\`](`),
+        false,
+        `Unexpected markdown link for unbundled ${unbundled} in field-notes.md`,
+      );
+    }
+
+    // Exhaustive check across all generated markdown files in dispatch: no merge-to-main.md link for any other target
+    const mdFiles = [
+      'SKILL.md',
+      'README.md',
+      'references/worker.md',
+      'references/verifier.md',
+      'references/ui-change-gate.md',
+      'references/contract-change-gate.md',
+      'references/AGENTS.md',
+      'references/field-notes.md',
+      'references/merge-to-main.md',
+    ];
+    for (const rel of mdFiles) {
+      const content = readFileSync(path.join(dispatchDir, rel), 'utf8');
+      for (const m of content.matchAll(/\[([^\]]*)\]\(([^)\s]+merge-to-main\.md[^)\s]*)\)/g)) {
+        assert.ok(
+          m[1].includes('merge-to-main'),
+          `${rel} routed non-merge-to-main link ${m[0]} to merge-to-main.md`,
+        );
+      }
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verifySkillPackage and createZipArchive reject valid and dangling symlinks via lstatSync', () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rig-symlink-reject-'));
+  try {
+    buildSkillPackage('secure-credential-handoff', { outDir: tmp, rigRoot: RIG_ROOT });
+    const pkgDir = path.join(tmp, 'secure-credential-handoff');
+    const refsDir = path.join(pkgDir, 'references');
+    mkdirSync(refsDir, { recursive: true });
+
+    const outsideTarget = path.join(tmp, 'outside.md');
+    writeFileSync(outsideTarget, '# Outside\n', 'utf8');
+
+    // Valid symlink pointing outside package root
+    const validLink = path.join(refsDir, 'linked.md');
+    symlinkSync(outsideTarget, validLink);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package/);
+    assert.throws(() => createZipArchive(pkgDir, path.join(tmp, 'out1.zip')), /Symlink found in skill package/);
+
+    // Dangling symlink (statSync would throw ENOENT instead of reporting a symlink)
+    rmSync(validLink);
+    const danglingLink = path.join(refsDir, 'dangling.md');
+    symlinkSync(path.join(tmp, 'missing-target.md'), danglingLink);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package/);
+    assert.throws(() => createZipArchive(pkgDir, path.join(tmp, 'out2.zip')), /Symlink found in skill package/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('CLI executes scripts/build-agensi.mjs when invoked through a symlinked entrypoint', () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rig-symlink-cli-'));
+  const outDir = path.join(tmp, 'out');
+  const symlinkPath = path.join(tmp, 'build-agensi-symlink.mjs');
+  try {
+    symlinkSync(path.resolve(RIG_ROOT, 'scripts/build-agensi.mjs'), symlinkPath);
+    const res = spawnSync('node', [
+      symlinkPath,
+      '--outDir',
+      outDir,
+      '--skill',
+      'secure-credential-handoff',
+    ], { encoding: 'utf8', cwd: tmp });
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes('Successfully built 1 skill package'));
+    assert.ok(existsSync(path.join(outDir, 'secure-credential-handoff/SKILL.md')));
+    assert.ok(existsSync(path.join(outDir, 'secure-credential-handoff.zip')));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

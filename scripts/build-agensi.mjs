@@ -14,7 +14,8 @@ import {
   writeFileSync,
   mkdirSync,
   readdirSync,
-  statSync,
+  lstatSync,
+  realpathSync,
   existsSync,
   rmSync,
 } from 'node:fs';
@@ -36,6 +37,7 @@ import {
   parseDocFrontmatter,
   mergeManagedAgentsFile,
   buildDocsIndexBlock,
+  slugify,
 } from './check-doc-links.mjs';
 
 export const TARGET_SKILLS = [
@@ -175,7 +177,7 @@ export function createZipArchive(packageDir, zipPath) {
       if (item.startsWith('.') || item.endsWith('.zip')) continue;
       const full = path.join(dir, item);
       const rel = relPrefix ? `${relPrefix}/${item}` : item;
-      const st = statSync(full);
+      const st = lstatSync(full);
       if (st.isSymbolicLink()) {
         throw new Error(`Symlink found in skill package: ${rel}`);
       }
@@ -242,7 +244,7 @@ function unwrapInlineCode(rawText) {
  */
 export function rewriteDocContent(
   content,
-  { fileContext = 'root', skillName, bundledRefs = new Map(), hasScripts = false, hasTemplates = false },
+  { fileContext = 'root', skillName, sourcePath, bundledRefs = new Map(), hasScripts = false, hasTemplates = false },
 ) {
   let text = content;
 
@@ -263,6 +265,8 @@ export function rewriteDocContent(
     return text;
   }
 
+  const sourceDir = path.posix.dirname(sourcePath.replace(/\\/g, '/'));
+
   // 2. Rewrite Markdown links: [linkText](url)
   text = text.replace(/(!?\[([^\]]*)\])\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (fullMatch, prefix, linkText, rawTarget) => {
     if (prefix.startsWith('!')) return fullMatch;
@@ -275,56 +279,48 @@ export function rewriteDocContent(
     if (!targetPath && fragment) {
       return fullMatch;
     }
+    if (!targetPath) {
+      return fullMatch;
+    }
+
+    const normTarget = targetPath.replace(/\\/g, '/');
+    const resolvedTarget = path.posix.isAbsolute(normTarget)
+      ? null
+      : path.posix.normalize(path.posix.join(sourceDir, normTarget));
 
     // B. Starter template links for rig-onboard (must precede generic buyer-repo file unwrapping)
-    if (hasTemplates && targetPath.includes('templates/')) {
-      if (targetPath.endsWith('templates/AGENTS.md')) {
-        return `[${linkText}](./templates/AGENTS.md${fragSuffix})`;
-      }
-      if (targetPath.endsWith('templates/docs/backlog.md')) {
-        return `[${linkText}](./templates/docs/backlog.md${fragSuffix})`;
-      }
-      if (targetPath.endsWith('templates/docs/adr/0001-record-architecture-decisions.md')) {
-        return `[${linkText}](./templates/docs/adr/0001-record-architecture-decisions.md${fragSuffix})`;
-      }
+    if (
+      hasTemplates &&
+      (resolvedTarget === 'templates/AGENTS.md' ||
+        resolvedTarget === 'templates/docs/backlog.md' ||
+        resolvedTarget === 'templates/docs/adr/0001-record-architecture-decisions.md')
+    ) {
+      return `[${linkText}](./${resolvedTarget}${fragSuffix})`;
     }
 
     // C. Buyer repo files -> unwrap to inline code
     if (
-      targetPath.endsWith('docs/backlog.md') ||
-      targetPath === 'docs/backlog.md' ||
-      targetPath === 'backlog.md' ||
-      targetPath.endsWith('AGENTS.md') ||
-      targetPath === 'AGENTS.md'
+      (resolvedTarget === 'docs/backlog.md' || resolvedTarget === 'AGENTS.md') &&
+      !bundledRefs.has(resolvedTarget)
     ) {
-      if (targetPath.endsWith('rules/AGENTS.md') && bundledRefs.has('rules/AGENTS.md')) {
-        // Handled below under bundled references
-      } else {
-        return unwrapInlineCode(linkText);
-      }
+      return unwrapInlineCode(linkText);
     }
 
     // D. Link pointing to the current skill itself
-    if (
-      targetPath.endsWith(`skills/${skillName}/SKILL.md`) ||
-      targetPath.endsWith(`${skillName}/SKILL.md`) ||
-      targetPath === 'SKILL.md' ||
-      targetPath === './SKILL.md'
-    ) {
+    if (resolvedTarget === `skills/${skillName}/SKILL.md`) {
       if (fileContext === 'references') {
         return `[${linkText}](../SKILL.md${fragSuffix})`;
       }
       return `[${linkText}](./SKILL.md${fragSuffix})`;
     }
 
-    // E. Link pointing to a bundled reference document
-    for (const [repoDocPath, refFilename] of bundledRefs.entries()) {
-      if (targetPath.endsWith(repoDocPath) || targetPath.endsWith(path.basename(repoDocPath))) {
-        if (fileContext === 'references') {
-          return `[${linkText}](./${refFilename}${fragSuffix})`;
-        }
-        return `[${linkText}](./references/${refFilename}${fragSuffix})`;
+    // E. Link pointing to a bundled reference document (match resolved repo-relative path, never bare basename — docs/adr/0003-conditional-markdown-hydration-and-marketplace-bundling.md)
+    if (resolvedTarget && bundledRefs.has(resolvedTarget)) {
+      const refFilename = bundledRefs.get(resolvedTarget);
+      if (fileContext === 'references') {
+        return `[${linkText}](./${refFilename}${fragSuffix})`;
       }
+      return `[${linkText}](./references/${refFilename}${fragSuffix})`;
     }
 
     // F. Any other relative link pointing to repo docs/skills/rules/agents -> unwrap to inline code
@@ -376,7 +372,6 @@ export function buildSkillPackage(skillName, { outDir = 'dist/agensi', rigRoot =
     hasScripts = true;
     hasTemplates = true;
   } else if (skillName === 'doc-audit' || skillName === 'wrap-up') {
-    bundledRefs.set('docs/adr/0001-record-architecture-decisions.md', '0001-record-architecture-decisions.md');
     hasScripts = true;
   }
 
@@ -390,6 +385,7 @@ export function buildSkillPackage(skillName, { outDir = 'dist/agensi', rigRoot =
   hydratedSkill = rewriteDocContent(hydratedSkill, {
     fileContext: 'root',
     skillName,
+    sourcePath: `skills/${skillName}/SKILL.md`,
     bundledRefs,
     hasScripts,
     hasTemplates,
@@ -418,6 +414,7 @@ export function buildSkillPackage(skillName, { outDir = 'dist/agensi', rigRoot =
       hydrated = rewriteDocContent(hydrated, {
         fileContext: 'references',
         skillName,
+        sourcePath: repoRelPath,
         bundledRefs,
         hasScripts,
         hasTemplates,
@@ -510,18 +507,6 @@ export function buildSkillPackage(skillName, { outDir = 'dist/agensi', rigRoot =
 }
 
 /**
- * Slugify heading text identically to check-doc-links.mjs.
- */
-function slugifyHeading(headingText) {
-  return headingText
-    .trim()
-    .toLowerCase()
-    .replace(/`/g, '')
-    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-    .replace(/ /g, '-');
-}
-
-/**
  * Built-in verification check on every generated <slug>/ directory asserting:
  *   - valid name + description frontmatter in SKILL.md,
  *   - zero {{...}} or <!-- RIG: tokens across all bundled files,
@@ -555,7 +540,11 @@ export function verifySkillPackage(packageDir) {
     for (const item of readdirSync(dir)) {
       if (item.startsWith('.')) continue;
       const full = path.join(dir, item);
-      const st = statSync(full);
+      const st = lstatSync(full);
+      if (st.isSymbolicLink()) {
+        errors.push(`Symlink found in skill package: ${path.relative(packageDir, full).replace(/\\/g, '/')}`);
+        continue;
+      }
       if (st.isDirectory()) {
         walk(full);
       } else if (st.isFile()) {
@@ -581,7 +570,7 @@ export function verifySkillPackage(packageDir) {
         if (inFence) continue;
         const h = /^\s*#{1,6}\s+(.+?)\s*$/.exec(line);
         if (h) {
-          const base = slugifyHeading(h[1]);
+          const base = slugify(h[1]);
           const count = slugCounts.get(base) ?? 0;
           slugCounts.set(base, count + 1);
           slugs.add(count === 0 ? base : `${base}-${count}`);
@@ -704,7 +693,7 @@ export function buildAgensiSkills({ outDir = 'dist/agensi', rigRoot = RIG_ROOT, 
 function isMainScript() {
   if (!process.argv[1]) return false;
   try {
-    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
   } catch {
     return false;
   }

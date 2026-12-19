@@ -3537,6 +3537,66 @@ test('rig allow remote rejects removed flag aliases, unknown flags, and missing 
   }
 });
 
+test('rig allow remote handles --help and -h by printing usage and exiting 0 without mutating the allowlist', () => {
+  const { root, cleanup } = makeRepoWithHistory('rig-allow-help-');
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-allow-help-home-'));
+  const runRig = (...args) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
+    });
+
+  try {
+    const allowlistPath = path.join(root, '.git/rig/allowed-remotes.json');
+
+    // 1. Standalone --help and -h print usage to stdout, exit 0, and do not create an allowlist
+    for (const helpArgs of [['allow', 'remote', '--help'], ['allow', 'remote', '-h']]) {
+      const res = runRig(...helpArgs);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stderr, '');
+      assert.match(res.stdout, /^Usage:\n/);
+      assert.match(res.stdout, /rig allow remote <host>/);
+      assert.match(res.stdout, /rig allow remote --list /);
+      assert.match(res.stdout, /rig allow remote --revoke /);
+      assert.match(res.stdout, /rig allow remote --clear /);
+    }
+    assert.equal(existsSync(allowlistPath), false);
+
+    // 2. Seed an entry and verify --help / -h never mutate even alongside a host or mutating flag
+    const addRes = runRig('allow', 'remote', 'box-a', '--ttl', '4h', root, '--json');
+    assert.equal(addRes.status, 0, addRes.stderr);
+
+    for (const helpArgs of [
+      ['allow', 'remote', 'prod-box', '--help'],
+      ['allow', 'remote', 'prod-box', '-h'],
+      ['allow', 'remote', '--permanent', 'prod-box', '--help'],
+      ['allow', 'remote', '--clear', '--help'],
+      ['allow', 'remote', '--revoke', 'box-a', '-h'],
+    ]) {
+      const res = runRig(...helpArgs);
+      assert.equal(res.status, 0, `expected exit 0 for: rig ${helpArgs.join(' ')}`);
+      assert.equal(res.stderr, '');
+      assert.match(res.stdout, /^Usage:\n/);
+    }
+
+    // 3. Unknown flags alongside --help still fail without mutating, and --ttl consumes --help as a value
+    const unknownRes = runRig('allow', 'remote', '--help', '--unknown-flag');
+    assert.equal(unknownRes.status, 1);
+    assert.match(unknownRes.stderr, /Unknown option/);
+
+    const ttlHelpRes = runRig('allow', 'remote', 'prod-box', '--ttl', '--help');
+    assert.equal(ttlHelpRes.status, 1);
+
+    const listRes = runRig('allow', 'remote', '--list', root, '--home', fakeHome, '--json');
+    assert.equal(listRes.status, 0, listRes.stderr);
+    assert.deepEqual(JSON.parse(listRes.stdout).repoHosts.map((h) => h.host), ['box-a']);
+  } finally {
+    cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
 test('CLI usage output and header comment keep [--home <dir>] parity with main() subcommands', () => {
   const runRig = (...args) =>
     spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...args], {

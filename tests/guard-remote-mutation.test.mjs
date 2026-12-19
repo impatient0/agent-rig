@@ -311,22 +311,109 @@ test('fails closed on ambiguous SSH options, variables, unallowed jump hosts, an
     assert.equal(checkCommand('ssh -J burner-bastion burner-vps uptime', root, opts), null);
     assert.equal(checkCommand('ssh -o ProxyJump=burner-bastion burner-vps uptime', root, opts), null);
 
-    // Self-escalation guard: mutating `rig allow` prompts, read-only `--list` / positional `list` do not
-    assert.ok(checkCommand('rig allow remote prod-box', root, opts));
-    assert.ok(checkCommand('rig allow remote prod-box list', root, opts));
-    assert.ok(checkCommand('rig allow remote prod-box --ttl 4h list', root, opts));
-    assert.ok(checkCommand('rig allow remote --revoke list', root, opts));
-    assert.ok(checkCommand('rig allow remote --clear --list', root, opts));
-    assert.ok(checkCommand('rig allow remote --ttl list prod-box', root, opts));
-    assert.ok(checkCommand('rig allow remote --clear', root, opts));
-    assert.ok(checkCommand('node bin/rig.mjs allow remote prod-box', root, opts));
-    assert.ok(checkCommand('node bin/rig.mjs allow remote prod-box list', root, opts));
-    assert.equal(checkCommand('rig allow remote --list', root, opts), null);
-    assert.equal(checkCommand('rig allow remote list', root, opts), null);
-    assert.equal(checkCommand('rig allow remote --repo /tmp/repo list', root, opts), null);
+    // Self-escalation guard: mutating, obsolete-alias, or mixed --help `rig allow` calls prompt;
+    // only canonical read-only `--list` and standalone `--help` / `-h` invocations pass unprompted.
+    for (const askCmd of [
+      'rig allow remote prod-box',
+      'rig allow remote prod-box list',
+      'rig allow remote prod-box --ttl 4h list',
+      'rig allow remote list',
+      'rig allow remote -l',
+      'rig allow remote -l --list',
+      'rig allow remote --repo /tmp --list',
+      'rig allow remote --repo=/tmp --list',
+      'rig allow remote --repo /tmp/repo list',
+      'rig allow remote --revoke list',
+      'rig allow remote --clear --list',
+      'rig allow remote --permanent --list',
+      'rig allow remote --revoke prod-box --list',
+      'rig allow remote --ttl 4h --list',
+      'rig allow remote --ttl list prod-box',
+      'rig allow remote --list --home',
+      'rig allow remote --list --home=',
+      'rig allow remote --home --list',
+      'rig allow remote --list /tmp/a /tmp/b',
+      'rig allow remote --clear',
+      'rig allow remote prod-box --help',
+      'rig allow remote prod-box -h',
+      'rig allow remote --clear --help',
+      'rig allow remote --revoke prod-box -h',
+      'rig allow remote --permanent prod-box --help',
+      'rig allow remote --ttl 4h --help',
+      'rig allow remote --help --unknown',
+      'node bin/rig.mjs allow remote prod-box',
+      'node bin/rig.mjs allow remote prod-box list',
+      'node bin/rig.mjs allow remote list',
+    ]) {
+      assert.ok(checkCommand(askCmd, root, opts), `expected ask for: ${askCmd}`);
+    }
+
+    for (const allowCmd of [
+      'rig allow remote --list',
+      'rig allow remote --list /tmp/repo',
+      'rig allow remote --list /tmp/repo --home /tmp/home --json',
+      'rig allow remote --list /tmp/repo --home=/tmp/home --json',
+      'rig allow remote --help',
+      'rig allow remote -h',
+      'rig allow --help',
+      'rig allow -h',
+    ]) {
+      assert.equal(checkCommand(allowCmd, root, opts), null, `expected allow for: ${allowCmd}`);
+    }
   } finally {
     cleanup();
     rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('end-to-end CLI aligns rig allow remote guard checks across Antigravity and Claude Code schemas', () => {
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  try {
+    const runHook = (harness, command) => {
+      const payload = harness === 'antigravity'
+        ? { workspacePaths: [root], toolCall: { name: 'run_command', args: { CommandLine: command } } }
+        : { cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } };
+      return spawnSync(process.execPath, [HOOK, `--harness=${harness}`], {
+        input: JSON.stringify(payload),
+        encoding: 'utf8',
+      });
+    };
+
+    const askCommands = [
+      'rig allow remote list',
+      'rig allow remote -l',
+      'rig allow remote --repo /tmp --list',
+      'rig allow remote prod-box --help',
+      'rig allow remote --clear --help',
+      'rig allow remote --revoke prod-box -h',
+    ];
+    const allowCommands = [
+      'rig allow remote --help',
+      'rig allow remote -h',
+      'rig allow remote --list /tmp/repo --home /tmp/home --json',
+    ];
+
+    for (const cmd of askCommands) {
+      const agy = runHook('antigravity', cmd);
+      assert.equal(agy.status, 0, agy.stderr);
+      assert.equal(JSON.parse(agy.stdout).decision, 'ask', `expected antigravity ask for: ${cmd}`);
+
+      const claude = runHook('claude', cmd);
+      assert.equal(claude.status, 0, claude.stderr);
+      assert.equal(JSON.parse(claude.stdout).hookSpecificOutput.permissionDecision, 'ask', `expected claude ask for: ${cmd}`);
+    }
+
+    for (const cmd of allowCommands) {
+      const agy = runHook('antigravity', cmd);
+      assert.equal(agy.status, 0, agy.stderr);
+      assert.equal(JSON.parse(agy.stdout).decision, 'allow', `expected antigravity allow for: ${cmd}`);
+
+      const claude = runHook('claude', cmd);
+      assert.equal(claude.status, 0, claude.stderr);
+      assert.equal(claude.stdout.trim(), '', `expected claude defer for: ${cmd}`);
+    }
+  } finally {
+    cleanup();
   }
 });
 

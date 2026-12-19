@@ -65,7 +65,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const RIG_ROOT = path.resolve(__dirname, '..');
 
-export function isSamePath(a, b) {
+function isSamePath(a, b) {
   if (!a || !b) return false;
   const resA = path.resolve(a);
   const resB = path.resolve(b);
@@ -77,7 +77,7 @@ export function isSamePath(a, b) {
   }
 }
 
-export const KNOWN_HARNESSES = [
+const KNOWN_HARNESSES = [
   {
     id: 'antigravity',
     label: 'Antigravity (IDE / 2.0 / agy CLI)',
@@ -152,7 +152,7 @@ export function loadCatalog(rigRoot = RIG_ROOT) {
   }
 }
 
-export function migrateLegacyLocalConfig(rigRoot = RIG_ROOT, homeDir = homedir()) {
+function migrateLegacyLocalConfig(rigRoot = RIG_ROOT, homeDir = homedir()) {
   if (!rigRoot || !homeDir) return false;
   const legacyPaths = [path.join(rigRoot, '.rig.local.json')];
   const roots = resolveGitRoots(rigRoot);
@@ -235,7 +235,7 @@ export function harnessConfigMirrorPath(harness, homeDir = homedir()) {
   }
 }
 
-export function writeHarnessConfigMirror(harness, { homeDir = homedir(), updated = null } = {}) {
+function writeHarnessConfigMirror(harness, { homeDir = homedir(), updated = null } = {}) {
   const mirrorPath = harnessConfigMirrorPath(harness, homeDir);
   if (!mirrorPath) return null;
   const userCfgPath = homeDir ? path.join(homeDir, '.config', 'agent-rig', 'config.json') : null;
@@ -253,7 +253,7 @@ export function writeHarnessConfigMirror(harness, { homeDir = homedir(), updated
   return mirrorPath;
 }
 
-export function loadUserConfig({ homeDir = homedir(), rigRoot = RIG_ROOT, harness = null } = {}) {
+function loadUserConfig({ homeDir = homedir(), rigRoot = RIG_ROOT, harness = null } = {}) {
   const userCfgPath = homeDir ? path.join(homeDir, '.config', 'agent-rig', 'config.json') : null;
   if (userCfgPath && existsSync(userCfgPath)) {
     try {
@@ -293,7 +293,7 @@ export function loadUserConfig({ homeDir = homedir(), rigRoot = RIG_ROOT, harnes
   return {};
 }
 
-export function loadRigConfig(rigRoot = RIG_ROOT, { homeDir = homedir(), harness = null } = {}) {
+function loadRigConfig(rigRoot = RIG_ROOT, { homeDir = homedir(), harness = null } = {}) {
   const catalog = loadCatalog(rigRoot);
   const userCfg = loadUserConfig({ homeDir, rigRoot, harness });
 
@@ -324,7 +324,7 @@ export function loadRigConfig(rigRoot = RIG_ROOT, { homeDir = homedir(), harness
   };
 }
 
-export function writeRigConfig(config, { homeDir = homedir() } = {}) {
+function writeRigConfig(config, { homeDir = homedir() } = {}) {
   const targetHome = typeof homeDir === 'string' ? homeDir : homedir();
   const p = path.join(targetHome, '.config', 'agent-rig', 'config.json');
   mkdirSync(path.dirname(p), { recursive: true });
@@ -420,7 +420,7 @@ export function resolveProfile(harness, { profileName = null, rigRoot = RIG_ROOT
 
 const COND_REGEX = /^\s*([a-zA-Z0-9_-]+)\s*(=|!=)\s*([a-zA-Z0-9_,\s-]+?)\s*$/;
 
-export function parseCondition(expr) {
+function parseCondition(expr) {
   if (!expr || typeof expr !== 'string') {
     throw new Error(`Malformed condition expression: "${expr}"`);
   }
@@ -439,14 +439,14 @@ export function parseCondition(expr) {
   return { key, op, values };
 }
 
-export function evaluateCondition(expr, context) {
+function evaluateCondition(expr, context) {
   const { key, op, values } = parseCondition(expr);
   const actual = context[key];
   const matched = values.includes(actual);
   return op === '=' ? matched : !matched;
 }
 
-export function evaluateConditionals(templateText, context) {
+function evaluateConditionals(templateText, context) {
   const DIRECTIVE_REGEX = /<!--\s*RIG:([A-Za-z0-9_-]+)([\s\S]*?)-->/g;
   const tokens = [];
   let lastIndex = 0;
@@ -674,7 +674,7 @@ export function rewriteDocLinks(
   return result;
 }
 
-export function getHydratedFileContent(
+function getHydratedFileContent(
   srcPath,
   destPath,
   resolvedProfile,
@@ -695,7 +695,7 @@ export function getHydratedFileContent(
   return hydrated;
 }
 
-export function writeHydratedFile(
+function writeHydratedFile(
   srcPath,
   destPath,
   resolvedProfile,
@@ -774,7 +774,7 @@ export function listSkills(skillsDir) {
   }
 }
 
-export function copyOrHydrateDir(
+function copyOrHydrateDir(
   srcDir,
   destDir,
   resolvedProfile,
@@ -940,7 +940,7 @@ function pruneRigSymlinks(dir, { rigRoot = RIG_ROOT, pruned = [] } = {}) {
 
 // Explicit allowlist of historically retired agent-rig skill names that are safe to prune
 // from shared repository skill directories without ever touching project-owned skills.
-export const RETIRED_RIG_SKILLS = new Set(['backlog-audit']);
+const RETIRED_RIG_SKILLS = new Set(['backlog-audit']);
 
 function findPrunableRepoSkills(installedDir, validNames, { retiredNames = RETIRED_RIG_SKILLS } = {}) {
   const prunable = [];
@@ -1170,7 +1170,7 @@ export function mergeClaudeSettings(existing, incoming) {
   return result;
 }
 
-export function mergeAntigravityPluginsJson(existing, pluginContainerDir) {
+function mergeAntigravityPluginsJson(existing, pluginContainerDir) {
   const base = existing && typeof existing === 'object' ? structuredClone(existing) : {};
   if (!Array.isArray(base.entries)) {
     base.entries = [];
@@ -1591,7 +1591,7 @@ export function installRig({
   };
 }
 
-export const DENY_POLICY_STUB = [
+const DENY_POLICY_STUB = [
   '# agent-rig deny policy (last matching rule wins, .gitignore semantics; governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md)',
   '# - `@defaults` inherits built-in secret path and directory globs (updates via `rig update`).',
   '# - Add path/directory globs to deny paths, or `!pattern` after `@defaults` to allow fixtures/files.',
@@ -2804,7 +2804,7 @@ function gitOut(dir, args) {
 
 // Where `dir` sits in git: whether it is a repository at all, whether it is a linked worktree,
 // whether it has commits, and the path of the main checkout.
-export function worktreeInfo(dir) {
+function worktreeInfo(dir) {
   if (!existsSync(dir)) {
     return { isRepo: false, isLinked: false, hasCommits: false, mainCheckout: null };
   }
@@ -2889,7 +2889,7 @@ export function normalizeGitignore(content) {
   return { content: out.join('\n') + '\n', changed };
 }
 
-export const INIT_WORKTREE_SLUG = 'rig-init';
+const INIT_WORKTREE_SLUG = 'rig-init';
 export const INIT_WORKTREE_BRANCH = 'chore/rig-init';
 
 // The pre-commit hook refuses commits in the main checkout, so scaffolding written there could

@@ -32,7 +32,7 @@ export const MANAGED_AGENTS_HEADER = '<!-- Managed by `rig init` / `rig update`.
 
 export const MANAGED_DOCS_START = '<!-- AGENT-RIG:DOCS:START -->';
 export const MANAGED_DOCS_END = '<!-- AGENT-RIG:DOCS:END -->';
-export const MANAGED_DOCS_HEADER = '<!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->';
+const MANAGED_DOCS_HEADER = '<!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->';
 
 export function extractManagedAgentsBlock(content) {
   if (typeof content !== 'string') return { block: null, before: '', after: '', hasBlock: false };

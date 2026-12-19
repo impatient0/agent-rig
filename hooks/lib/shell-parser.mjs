@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export const WRAPPERS = new Set(['sudo', 'env', 'nohup', 'time', 'command', 'exec']);
-export const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const WRAPPERS = new Set(['sudo', 'env', 'nohup', 'time', 'command', 'exec']);
+const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 function findUnquotedHeredocDelimiter(line) {
   let inSingle = false;

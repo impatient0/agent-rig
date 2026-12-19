@@ -103,7 +103,7 @@ export function stripAgentFrontmatter(content) {
  * Creates a valid PKZIP archive buffer in pure JS using node:zlib.
  * Ensures single top-level folder <topDirName>/, zero symlinks, zero hidden files.
  */
-export function createZipBuffer(entries, topDirName) {
+function createZipBuffer(entries, topDirName) {
   const localChunks = [];
   const cdChunks = [];
   let offset = 0;
@@ -252,7 +252,7 @@ function unwrapInlineCode(rawText) {
 /**
  * Rewrites Markdown links and backticked script/template citations for standalone bundling.
  */
-export function rewriteDocContent(
+function rewriteDocContent(
   content,
   { fileContext = 'root', skillName, sourcePath, bundledRefs = new Map(), hasScripts = false, hasTemplates = false },
 ) {

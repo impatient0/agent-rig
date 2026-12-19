@@ -72,7 +72,7 @@ function insideEmphasis(text) {
   return bold % 2 !== 0 || under % 2 !== 0;
 }
 
-export function splitSentences(text) {
+function splitSentences(text) {
   const out = [];
   let start = 0;
   let depth = 0;
@@ -125,7 +125,7 @@ export function splitSentences(text) {
   return out;
 }
 
-export function reflowBlock(lines) {
+function reflowBlock(lines) {
   const first = lines[0];
   const lm = listMarker(first);
   const bq = /^(\s*>\s?)/.exec(first);

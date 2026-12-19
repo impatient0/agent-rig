@@ -34,7 +34,7 @@ function buildRemediation(harness) {
   );
 }
 
-export function isDocFile(filePath, repoRoot) {
+function isDocFile(filePath, repoRoot) {
   const rel = path.relative(repoRoot, filePath);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return false;
   const normalized = rel.split(path.sep).join('/');

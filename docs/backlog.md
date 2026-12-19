@@ -78,6 +78,21 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   Core files: `bin/rig.mjs`, `AGENTS.md`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
   Verification: `npm test`.
 
+- **Handle `--help`/`-h` in `rig allow remote` and stop `checkRigAllowMutation` from bypassing mutating flags or hosts on `--help`:**
+  In `bin/rig.mjs` (`lines 4654–4704`), `rig allow remote` ignores unknown `-*` flags and never handles `--help` or `-h`, while `checkRigAllowMutation` (`hooks/guard-remote-mutation.mjs:181–184, 201`) short-circuits to read-only allow whenever `hasHelpFlag` is true, letting commands such as `rig allow remote prod-box --help` or `rig allow remote --clear --help` bypass the guard and mutate the allowlist.
+  Handle `--help`/`-h` in `bin/rig.mjs` `rig allow remote` (printing usage without mutating), restrict `hasHelpFlag` in `checkRigAllowMutation` so it never overrides `hasMutateFlag` or non-list positional host arguments, and add regression tests in `tests/cli.test.mjs` and `tests/guard-remote-mutation.test.mjs`.
+  Gear / Wave:
+  Gear 2 (sequence after Wave 1 `bin/rig.mjs` slice).
+  Core files: `bin/rig.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
+  Verification: `npm test`.
+
+- **Fix `traverseShellCommand` uninspected nested-shell `explicitAllow` leak and piped-subshell `isPiped` detection:**
+  In `hooks/lib/shell-parser.mjs` (`line 381`), `traverseShellCommand` returns `true` without calling `visitor` for empty nested commands (`bash -c ""`) or nesting deeper than `maxDepth` (`10`), leaving `allSegmentsAllowlistedOrCd` as `true` in `hooks/guard-remote-mutation.mjs` (`lines 805–879`) so commands combining an allowlisted remote host with an uninspected nested shell still return `explicitAllow: true`.
+  Additionally, `splitTopLevel` (`hooks/lib/shell-parser.mjs:338–344`) cuts on unquoted `)` even when immediately followed by `|`, causing `traverseShellCommand` to report `isPiped: false` for the final stage inside a piped subshell such as `(cd a && sops -d secrets.sops.yaml) | jq .`.
+  Clear `allSegmentsAllowlistedOrCd` whenever nested-shell traversal skips an empty or depth-exceeded command, propagate piped-subshell `isPiped` status to stages inside a subshell followed by `|` while keeping `hooks/lib/shell-parser.mjs` lean per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md) Decision 2, and add regression tests in `tests/shellParser.test.mjs`, `tests/guard-remote-mutation.test.mjs`, and `tests/guard-secret-exposure.test.mjs`.
+  Core files: `hooks/lib/shell-parser.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/shellParser.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
+  Verification: `npm test`.
+
 ## Gated on an in-flight milestone
 <!-- Clear scope, but blocked until a named feature or refactor lands; must state the exact unblocking condition. -->
 
@@ -157,3 +172,6 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 - **Custom git wrapper subcommands (`rig pull`, `rig merge`):**
   Rejected to avoid wrapping standard git operations in bespoke CLI abstractions;
   merge orchestration remains in [`skills/merge-to-main/SKILL.md`](../skills/merge-to-main/SKILL.md) using native `git` commands.
+
+- **Stateful `case ... in pat) ... ;; esac` AST parsing in `hooks/lib/shell-parser.mjs`:**
+  Unbalanced `)` tokens inside `case` patterns nested within an outer `(...)` subshell can pop `cwdStack` prematurely in `hooks/lib/shell-parser.mjs` (`line 338`), but adding a stateful `case` AST parser is deliberately excluded to keep `hooks/lib/shell-parser.mjs` lean per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md) Decision 2.

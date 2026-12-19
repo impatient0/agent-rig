@@ -50,6 +50,7 @@ import {
   listSkills,
   isIgnoredFsEntry,
   harnessConfigMirrorPath,
+  parseCliArgs,
 } from '../bin/rig.mjs';
 import { isRiggedRepo } from '../hooks/guard-main-checkout-edits.mjs';
 
@@ -1338,6 +1339,11 @@ test('attachRepo configures hooks, re-attaches main, ensures pre-commit hook, an
     assert.ok(existsSync(path.join(root, '.rig/hooks/pre-merge-commit')));
     assert.equal(git(root, 'config', '--get', 'branch.main.mergeOptions').stdout.trim(), '--no-ff');
 
+    // Universal and gate rules vendored into repo-local .rig/rules/ (ADR 0004 Decision 4)
+    assert.ok(existsSync(path.join(root, '.rig/rules/AGENTS.md')));
+    assert.ok(existsSync(path.join(root, '.rig/rules/ui-change-gate.md')));
+    assert.ok(existsSync(path.join(root, '.rig/rules/contract-change-gate.md')));
+
     // Registered in fakeHome state
     assert.ok(readRigState(fakeHome).initializedRepos.includes(root));
 
@@ -2372,7 +2378,10 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     assert.equal(unriggedStatus.hooksPresent.length, 0);
     assert.equal(unriggedStatus.hooks.gitPreCommit, null);
 
-    // 2. Set up fake global harness with skills and hooks
+    // 2. Populate fakeRigRoot (including templates/profiles.json and plugin.json for real Antigravity install)
+    mkdirSync(path.join(fakeRigRoot, 'templates'), { recursive: true });
+    copyFileSync(path.join(RIG_ROOT, 'templates/profiles.json'), path.join(fakeRigRoot, 'templates/profiles.json'));
+    copyFileSync(path.join(RIG_ROOT, 'plugin.json'), path.join(fakeRigRoot, 'plugin.json'));
     mkdirSync(path.join(fakeRigRoot, 'skills', 'dispatch'), { recursive: true });
     writeFileSync(path.join(fakeRigRoot, 'skills', 'dispatch', 'SKILL.md'), '# dispatch');
     mkdirSync(path.join(fakeRigRoot, 'skills', 'wrap-up'), { recursive: true });
@@ -2380,16 +2389,55 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     mkdirSync(path.join(fakeRigRoot, 'hooks'), { recursive: true });
     writeFileSync(path.join(fakeRigRoot, 'hooks', 'guard-main-checkout-edits.mjs'), '// hook');
 
-    installRig({
-      harness: 'antigravity',
-      homeDir: fakeHome,
-      rigRoot: fakeRigRoot,
-    });
-
-    // 3. Attached repository (lightweight)
+    // 3. Attached repository (lightweight) with zero installed harnesses must NOT fabricate global skills or hooks
     spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: attachedRepo });
     writeFileSync(path.join(attachedRepo, 'AGENTS.md'), '# Attached Repo\n');
     attachRepo(attachedRepo, { homeDir: fakeHome });
+
+    // Even after installRig runs with zero detected harnesses (recording installedSkills with empty installedHarnesses)
+    installRig({ homeDir: fakeHome, rigRoot: fakeRigRoot });
+    const zeroHarnessStatus = statusRepo(attachedRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot });
+    assert.equal(zeroHarnessStatus.mode, 'attached');
+    assert.deepEqual(zeroHarnessStatus.skills.global, []);
+    assert.deepEqual(zeroHarnessStatus.skills.effective, []);
+    assert.deepEqual(zeroHarnessStatus.hooks.global, []);
+    assert.deepEqual(zeroHarnessStatus.hooks.effectiveGuards, []);
+
+    // Custom rigRoot is forwarded to isSelfContainedRepo
+    const customSkillRepo = mkdtempSync(path.join(tmpdir(), 'rig-status-custom-sc-'));
+    try {
+      spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: customSkillRepo });
+      mkdirSync(path.join(fakeRigRoot, 'skills', 'custom-rig-skill'), { recursive: true });
+      writeFileSync(path.join(fakeRigRoot, 'skills', 'custom-rig-skill', 'SKILL.md'), '# custom');
+      mkdirSync(path.join(customSkillRepo, '.claude', 'skills', 'custom-rig-skill'), { recursive: true });
+      writeFileSync(path.join(customSkillRepo, '.claude', 'skills', 'custom-rig-skill', 'SKILL.md'), '# custom');
+      mkdirSync(path.join(customSkillRepo, '.rig', 'hooks'), { recursive: true });
+      writeFileSync(path.join(customSkillRepo, '.rig', 'hooks', 'pre-commit'), '#!/bin/sh\n');
+      assert.equal(statusRepo(customSkillRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot }).mode, 'self-contained');
+      assert.equal(statusRepo(customSkillRepo, { homeDir: fakeHome, rigRoot: RIG_ROOT }).mode, 'attached');
+      rmSync(path.join(fakeRigRoot, 'skills', 'custom-rig-skill'), { recursive: true, force: true });
+    } finally {
+      rmSync(customSkillRepo, { recursive: true, force: true });
+    }
+
+    // 4. Codex-only install reports skills.global without fabricating hook guards
+    const codexHome = mkdtempSync(path.join(tmpdir(), 'rig-status-codex-home-'));
+    try {
+      mkdirSync(path.join(codexHome, '.codex'), { recursive: true });
+      installRig({ harnesses: ['codex'], homeDir: codexHome, rigRoot: fakeRigRoot });
+      const codexStatus = statusRepo(attachedRepo, { homeDir: codexHome, rigRoot: fakeRigRoot });
+      assert.deepEqual(codexStatus.skills.global, ['dispatch', 'wrap-up']);
+      assert.deepEqual(codexStatus.hooks.global, []);
+    } finally {
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+
+    // 5. Actually install Antigravity in fakeHome (fixes prior `harness:` typo masked by fabrication)
+    installRig({
+      harnesses: ['antigravity'],
+      homeDir: fakeHome,
+      rigRoot: fakeRigRoot,
+    });
 
     const attachedStatus = statusRepo(attachedRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot });
     assert.equal(attachedStatus.mode, 'attached');
@@ -3064,6 +3112,130 @@ test('checkRepoPendingUpdates and updateRepo merge .claude/settings.json templat
     rmSync(fakeHome, { recursive: true, force: true });
     rmSync(worktreeRepo, { recursive: true, force: true });
     rmSync(minimalRepo, { recursive: true, force: true });
+  }
+});
+
+test('parseCliArgs prevents flag values from being misbound as target-dir across CLI commands', () => {
+  const parsed = parseCliArgs(['--home', '/tmp/h', '--harness=claude', '/tmp/repo'], ['--home', '--harness']);
+  assert.deepEqual(parsed.positionals, ['/tmp/repo']);
+  assert.equal(parsed.options.get('--home'), '/tmp/h');
+  assert.equal(parsed.options.get('--harness'), 'claude');
+
+  const dashParsed = parseCliArgs(['--home', '/tmp/h', '--', '-repo'], ['--home']);
+  assert.deepEqual(dashParsed.positionals, ['-repo']);
+
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-cli-pos-home-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-cli-pos-repo-'));
+  const cwdDir = mkdtempSync(path.join(tmpdir(), 'rig-cli-pos-cwd-'));
+  try {
+    // 1. `rig init --home <fakeHome> --harness antigravity <repo>` must initialize <repo>, NOT <fakeHome>
+    const initRes = spawnSync(
+      process.execPath,
+      [path.join(RIG_ROOT, 'bin/rig.mjs'), 'init', '--home', fakeHome, '--harness', 'antigravity', repo],
+      { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
+    );
+    assert.equal(initRes.status, 0, initRes.stderr);
+    assert.ok(existsSync(path.join(repo, 'AGENTS.md')));
+    assert.equal(existsSync(path.join(fakeHome, 'AGENTS.md')), false);
+
+    // 2. `rig init --harness antigravity` with no target-dir uses cwd instead of creating ./antigravity
+    const initCwdRes = spawnSync(
+      process.execPath,
+      [path.join(RIG_ROOT, 'bin/rig.mjs'), 'init', '--harness', 'antigravity', '--home', fakeHome],
+      { cwd: cwdDir, encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
+    );
+    assert.equal(initCwdRes.status, 0, initCwdRes.stderr);
+    assert.ok(existsSync(path.join(cwdDir, 'AGENTS.md')));
+    assert.equal(existsSync(path.join(cwdDir, 'antigravity')), false);
+
+    // 3. `rig status --home <fakeHome> <repo>` and `rig status --home=<fakeHome> <repo>` inspect <repo>, NOT <fakeHome>
+    for (const statusArgs of [
+      ['status', '--home', fakeHome, repo],
+      ['status', `--home=${fakeHome}`, repo],
+    ]) {
+      const statusRes = spawnSync(
+        process.execPath,
+        [path.join(RIG_ROOT, 'bin/rig.mjs'), ...statusArgs],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
+      );
+      assert.equal(statusRes.status, 0, statusRes.stderr);
+      const parsedStatus = JSON.parse(statusRes.stdout);
+      assert.equal(parsedStatus.dir, repo);
+      assert.equal(parsedStatus.mode, 'self-contained');
+    }
+
+    // 4. `rig eject --home=<fakeHome> <repo>` ejects <repo> cleanly
+    const ejectRes = spawnSync(
+      process.execPath,
+      [path.join(RIG_ROOT, 'bin/rig.mjs'), 'eject', `--home=${fakeHome}`, repo],
+      { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } },
+    );
+    assert.equal(ejectRes.status, 0, ejectRes.stderr);
+    assert.equal(existsSync(path.join(repo, '.rig')), false);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(cwdDir, { recursive: true, force: true });
+  }
+});
+
+test('initRepo and installForClaude forward explicit rigRoot consistently', () => {
+  const customRigRoot = mkdtempSync(path.join(tmpdir(), 'rig-custom-root-'));
+  const targetRepo = mkdtempSync(path.join(tmpdir(), 'rig-custom-init-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-custom-claude-home-'));
+  try {
+    // 1. Custom templates in customRigRoot are copied by initRepo (including --ui and --roadmap)
+    mkdirSync(path.join(customRigRoot, 'templates/docs/adr'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'templates/docs/design'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'templates/claude'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'rules'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, '.rig/hooks'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'scripts'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'hooks/lib'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'bin'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'skills/dispatch'), { recursive: true });
+
+    writeFileSync(path.join(customRigRoot, 'templates/docs/backlog.md'), '# Custom Backlog\n');
+    writeFileSync(path.join(customRigRoot, 'templates/docs/adr/0001-record-architecture-decisions.md'), '# Custom ADR 0001\n');
+    writeFileSync(path.join(customRigRoot, 'templates/docs/design/mockup-scaffold.html'), '<!-- custom mockup -->\n');
+    writeFileSync(path.join(customRigRoot, 'templates', 'docs', 'roadmap.md'), '# Custom Roadmap\n');
+    copyFileSync(path.join(RIG_ROOT, 'templates/profiles.json'), path.join(customRigRoot, 'templates/profiles.json'));
+    copyFileSync(path.join(RIG_ROOT, 'templates/AGENTS.md'), path.join(customRigRoot, 'templates/AGENTS.md'));
+    copyFileSync(path.join(RIG_ROOT, 'rules/AGENTS.md'), path.join(customRigRoot, 'rules/AGENTS.md'));
+    copyFileSync(path.join(RIG_ROOT, '.rig/hooks/pre-commit'), path.join(customRigRoot, '.rig/hooks/pre-commit'));
+    copyFileSync(path.join(RIG_ROOT, '.rig/hooks/pre-merge-commit'), path.join(customRigRoot, '.rig/hooks/pre-merge-commit'));
+    copyFileSync(path.join(RIG_ROOT, 'bin/rig.mjs'), path.join(customRigRoot, 'bin/rig.mjs'));
+    copyFileSync(path.join(RIG_ROOT, 'scripts/check-doc-links.mjs'), path.join(customRigRoot, 'scripts/check-doc-links.mjs'));
+    copyFileSync(path.join(RIG_ROOT, 'scripts/reflow-docs.mjs'), path.join(customRigRoot, 'scripts/reflow-docs.mjs'));
+    for (const f of ['hook-io.mjs', 'remote-allowlist.mjs', 'shell-parser.mjs', 'deny-policy.mjs']) {
+      copyFileSync(path.join(RIG_ROOT, 'hooks/lib', f), path.join(customRigRoot, 'hooks/lib', f));
+    }
+    for (const f of ['guard-remote-mutation.mjs', 'guard-main-checkout-edits.mjs', 'guard-symlinked-node-modules.mjs', 'guard-secret-exposure.mjs']) {
+      copyFileSync(path.join(RIG_ROOT, 'hooks', f), path.join(customRigRoot, 'hooks', f));
+    }
+    writeFileSync(path.join(customRigRoot, 'skills/dispatch/SKILL.md'), '# Dispatch\n');
+
+    initRepo(targetRepo, { ui: true, roadmap: true, homeDir: false, rigRoot: customRigRoot });
+    assert.equal(readFileSync(path.join(targetRepo, 'docs/backlog.md'), 'utf8'), '# Custom Backlog\n');
+    assert.equal(readFileSync(path.join(targetRepo, 'docs/adr/0001-record-architecture-decisions.md'), 'utf8'), '# Custom ADR 0001\n');
+    assert.equal(readFileSync(path.join(targetRepo, 'docs/design/mockup-scaffold.html'), 'utf8'), '<!-- custom mockup -->\n');
+    assert.equal(readFileSync(path.join(targetRepo, 'docs', 'roadmap.md'), 'utf8'), '# Custom Roadmap\n');
+
+    // 2. installForClaude forwards rigRoot to pruneDanglingRigSymlinks for ~/.claude/hooks/
+    const claudeHooksDir = path.join(fakeHome, '.claude', 'hooks');
+    mkdirSync(claudeHooksDir, { recursive: true });
+    const danglingCustomHook = path.join(claudeHooksDir, 'guard-obsolete.mjs');
+    symlinkSync(path.join(customRigRoot, 'hooks', 'guard-obsolete.mjs'), danglingCustomHook);
+    const danglingOtherHook = path.join(claudeHooksDir, 'guard-other.mjs');
+    symlinkSync('/nonexistent-unrelated-root/hooks/guard-other.mjs', danglingOtherHook);
+
+    const installRes = installRig({ harnesses: ['claude'], homeDir: fakeHome, rigRoot: customRigRoot });
+    assert.ok(installRes.pruned.includes(danglingCustomHook));
+    assert.equal(lstatSync(danglingOtherHook).isSymbolicLink(), true);
+  } finally {
+    rmSync(customRigRoot, { recursive: true, force: true });
+    rmSync(targetRepo, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 

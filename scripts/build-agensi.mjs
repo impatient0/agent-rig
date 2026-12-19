@@ -48,6 +48,18 @@ export const TARGET_SKILLS = [
   'dispatch',
 ];
 
+// Skills excluded from standalone Agensi marketplace packages (governed by
+// docs/adr/0003-conditional-markdown-hydration-and-marketplace-bundling.md Decision 2).
+// `merge-to-main` is bundled as a reference inside `dispatch`; `code-audit`, `ground`,
+// and `handoff` remain rig-only pending ADR 0003 classification.
+export const RIG_ONLY_SKILLS = [
+  'code-audit',
+  'ground',
+  'handoff',
+  'merge-to-main',
+  'rig-update',
+];
+
 /**
  * Strips agent-only `model:` and `tools:` YAML frontmatter keys from files placed in references/.
  */

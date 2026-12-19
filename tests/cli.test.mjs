@@ -52,6 +52,7 @@ import {
   isIgnoredFsEntry,
   harnessConfigMirrorPath,
   parseCliArgs,
+  copyFileSafe,
 } from '../bin/rig.mjs';
 import { isRiggedRepo } from '../hooks/guard-main-checkout-edits.mjs';
 
@@ -2395,7 +2396,7 @@ test('statusRepo reports mode (attached vs self-contained vs unrigged) with loca
     writeFileSync(path.join(attachedRepo, 'AGENTS.md'), '# Attached Repo\n');
     attachRepo(attachedRepo, { homeDir: fakeHome });
 
-    // Even after installRig runs with zero detected harnesses (recording installedSkills with empty installedHarnesses)
+    // Even after installRig runs with zero detected harnesses (without recording installedSkills)
     installRig({ homeDir: fakeHome, rigRoot: fakeRigRoot });
     const zeroHarnessStatus = statusRepo(attachedRepo, { homeDir: fakeHome, rigRoot: fakeRigRoot });
     assert.equal(zeroHarnessStatus.mode, 'attached');
@@ -3594,6 +3595,285 @@ test('CLI usage output and header comment keep [--home <dir>] parity with main()
   const missingHostRes = runRig('allow', 'remote');
   assert.equal(missingHostRes.status, 1);
   assert.deepEqual(missingHostRes.stderr.trim().split('\n').slice(1).map((l) => l.trim()), allowLines);
+});
+
+test('installRig does not record installedSkills when selectedIds is empty while preserving prior state', () => {
+  const emptyHome = mkdtempSync(path.join(tmpdir(), 'rig-install-empty-home-'));
+  const priorHome = mkdtempSync(path.join(tmpdir(), 'rig-install-prior-home-'));
+  try {
+    // 1. Fresh home with zero detected harnesses stays installedHarnesses: [] and installedSkills: []
+    const emptyRes = installRig({ homeDir: emptyHome, detectedOnly: true });
+    assert.deepEqual(emptyRes.installedHarnesses, []);
+    const emptyState = readRigState(emptyHome);
+    assert.deepEqual(emptyState.installedHarnesses, []);
+    assert.deepEqual(emptyState.installedSkills, []);
+
+    // 2. Prior installed state is preserved via writeRigState merge semantics when selectedIds is []
+    writeRigState(priorHome, { installedHarnesses: ['codex'], installedSkills: ['dispatch'] });
+    const priorRes = installRig({ homeDir: priorHome, detectedOnly: true });
+    assert.deepEqual(priorRes.installedHarnesses, []);
+    const priorState = readRigState(priorHome);
+    assert.deepEqual(priorState.installedHarnesses, ['codex']);
+    assert.deepEqual(priorState.installedSkills, ['dispatch']);
+  } finally {
+    rmSync(emptyHome, { recursive: true, force: true });
+    rmSync(priorHome, { recursive: true, force: true });
+  }
+});
+
+test('checkRepoPendingUpdates and updateRepo preserve homeDir: false and ignore host config and mirrors', () => {
+  const envHome = mkdtempSync(path.join(tmpdir(), 'rig-home-false-env-'));
+  const mirrorHome = mkdtempSync(path.join(tmpdir(), 'rig-home-false-mirror-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-home-false-repo-'));
+  const customCfg = {
+    activeProfiles: { claude: 'claude-custom' },
+    profiles: {
+      'claude-custom': {
+        harness: 'claude',
+        roles: {
+          architect: { model: 'claude-opus-5-5', subagentModel: 'opus', effort: 'high' },
+          worker: { model: 'claude-env-leak-worker', subagentModel: 'sonnet', effort: 'high' },
+          verifier: { model: 'claude-sonnet-5-5', subagentModel: 'sonnet', effort: 'medium' },
+          utility: { model: 'claude-haiku-5-5', subagentModel: 'haiku', effort: 'low' },
+        },
+      },
+    },
+  };
+  try {
+    mkdirSync(path.join(envHome, '.config', 'agent-rig'), { recursive: true });
+    writeFileSync(path.join(envHome, '.config', 'agent-rig', 'config.json'), JSON.stringify(customCfg));
+    mkdirSync(path.join(mirrorHome, '.claude'), { recursive: true });
+    writeFileSync(path.join(mirrorHome, '.claude', '.agent-rig-config.json'), JSON.stringify(customCfg));
+
+    initRepo(repo, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+    const workerPath = path.join(repo, '.claude/agents/worker.md');
+    assert.ok(readFileSync(workerPath, 'utf8').includes('claude-sonnet-5-5'));
+
+    const rigModuleUrl = pathToFileURL(path.join(RIG_ROOT, 'bin/rig.mjs')).href;
+    const probeScript = [
+      `import assert from 'node:assert/strict';`,
+      `import { readFileSync } from 'node:fs';`,
+      `import { checkRepoPendingUpdates, updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const repo = ${JSON.stringify(repo)};`,
+      `const workerPath = ${JSON.stringify(workerPath)};`,
+      `const falseCheck = checkRepoPendingUpdates(repo, { harness: 'claude', homeDir: false });`,
+      `assert.equal(falseCheck.hasPendingUpdates, false, JSON.stringify(falseCheck.pendingFiles));`,
+      `updateRepo(repo, { harness: 'claude', homeDir: false });`,
+      `const afterFalse = readFileSync(workerPath, 'utf8');`,
+      `assert.ok(afterFalse.includes('claude-sonnet-5-5'));`,
+      `assert.ok(!afterFalse.includes('claude-env-leak-worker'));`,
+      `const nullCheck = checkRepoPendingUpdates(repo, { harness: 'claude', homeDir: null });`,
+      `assert.equal(nullCheck.hasPendingUpdates, true);`,
+    ].join('\n');
+
+    for (const h of [envHome, mirrorHome]) {
+      const subRes = spawnSync(process.execPath, ['--input-type=module', '-e', probeScript], {
+        env: { ...process.env, HOME: h },
+        encoding: 'utf8',
+      });
+      assert.equal(subRes.status, 0, `${subRes.stdout}${subRes.stderr}`);
+    }
+  } finally {
+    rmSync(envHome, { recursive: true, force: true });
+    rmSync(mirrorHome, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('initRepo self-contained auto-detects harnesses from homedir when homeDir is omitted or null, but not false', () => {
+  const envHome = mkdtempSync(path.join(tmpdir(), 'rig-init-autodetect-home-'));
+  const omittedRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-autodetect-omit-'));
+  const nullRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-autodetect-null-'));
+  const falseRepo = mkdtempSync(path.join(tmpdir(), 'rig-init-autodetect-false-'));
+  try {
+    mkdirSync(path.join(envHome, '.codex'), { recursive: true });
+    const rigModuleUrl = pathToFileURL(path.join(RIG_ROOT, 'bin/rig.mjs')).href;
+    const script = [
+      `import assert from 'node:assert/strict';`,
+      `import { existsSync } from 'node:fs';`,
+      `import path from 'node:path';`,
+      `import { initRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `initRepo(${JSON.stringify(omittedRepo)}, { selfContained: true, worktrees: false });`,
+      `assert.ok(existsSync(path.join(${JSON.stringify(omittedRepo)}, '.codex/skills/dispatch/SKILL.md')));`,
+      `initRepo(${JSON.stringify(nullRepo)}, { selfContained: true, worktrees: false, homeDir: null });`,
+      `assert.ok(existsSync(path.join(${JSON.stringify(nullRepo)}, '.codex/skills/dispatch/SKILL.md')));`,
+      `assert.throws(() => initRepo(${JSON.stringify(falseRepo)}, { selfContained: true, worktrees: false, homeDir: false }), /No harness detected or specified for --self-contained mode/);`,
+    ].join('\n');
+    const subRes = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, HOME: envHome },
+      encoding: 'utf8',
+    });
+    assert.equal(subRes.status, 0, `${subRes.stdout}${subRes.stderr}`);
+  } finally {
+    rmSync(envHome, { recursive: true, force: true });
+    rmSync(omittedRepo, { recursive: true, force: true });
+    rmSync(nullRepo, { recursive: true, force: true });
+    rmSync(falseRepo, { recursive: true, force: true });
+  }
+});
+
+test('copyFileSafe skips identical regular files under force: true and updateRepo accounts for unchanged managed docs in skipped', () => {
+  const workDir = mkdtempSync(path.join(tmpdir(), 'rig-copy-idempotent-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-upd-skipped-repo-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-upd-skipped-home-'));
+  const oldTime = new Date('2020-01-01T00:00:00.000Z');
+  try {
+    // 1. Direct copyFileSafe(..., { force: true }) edge cases
+    const srcFile = path.join(workDir, 'src.txt');
+    const destSame = path.join(workDir, 'same.txt');
+    writeFileSync(srcFile, 'hello world\n');
+    writeFileSync(destSame, 'hello world\n', { mode: 0o644 });
+    utimesSync(destSame, oldTime, oldTime);
+
+    let copied = [];
+    let skipped = [];
+    assert.equal(copyFileSafe(srcFile, destSame, { force: true, copied, skipped }), false);
+    assert.deepEqual(copied, []);
+    assert.deepEqual(skipped, [destSame]);
+    assert.equal(lstatSync(destSame).mtimeMs, oldTime.getTime());
+
+    // executable: true with non-executable dest rewrites and sets 0o755
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcFile, destSame, { force: true, copied, skipped, executable: true }), true);
+    assert.deepEqual(copied, [destSame]);
+    assert.deepEqual(skipped, []);
+    assert.equal(lstatSync(destSame).mode & 0o111, 0o111);
+
+    // executable: true when already executable skips rewrite
+    utimesSync(destSame, oldTime, oldTime);
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcFile, destSame, { force: true, copied, skipped, executable: true }), false);
+    assert.deepEqual(copied, []);
+    assert.deepEqual(skipped, [destSame]);
+    assert.equal(lstatSync(destSame).mtimeMs, oldTime.getTime());
+
+    // differing content copies
+    const destDiff = path.join(workDir, 'diff.txt');
+    writeFileSync(destDiff, 'old content\n');
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcFile, destDiff, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destDiff]);
+    assert.equal(readFileSync(destDiff, 'utf8'), 'hello world\n');
+
+    // missing dest copies
+    const destMissing = path.join(workDir, 'missing.txt');
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcFile, destMissing, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destMissing]);
+
+    // symlink dest pointing to identical content is replaced
+    const destSym = path.join(workDir, 'sym-dest.txt');
+    symlinkSync(destSame, destSym);
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcFile, destSym, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destSym]);
+    assert.equal(lstatSync(destSym).isSymbolicLink(), false);
+
+    // symlink src is copied rather than skipped
+    const srcSym = path.join(workDir, 'sym-src.txt');
+    const destFromSym = path.join(workDir, 'from-sym.txt');
+    symlinkSync(srcFile, srcSym);
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcSym, destFromSym, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destFromSym]);
+    assert.equal(lstatSync(destFromSym).isSymbolicLink(), true);
+
+    // directory src and dest are copied rather than skipped
+    const srcDir = path.join(workDir, 'dir-src');
+    const destDir = path.join(workDir, 'dir-dest');
+    mkdirSync(srcDir, { recursive: true });
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(path.join(srcDir, 'a.txt'), 'a\n');
+    writeFileSync(path.join(destDir, 'a.txt'), 'a\n');
+    copied = [];
+    skipped = [];
+    assert.equal(copyFileSafe(srcDir, destDir, { force: true, copied, skipped }), true);
+    assert.deepEqual(copied, [destDir]);
+
+    // 2. updateRepo records unchanged AGENTS.md, collection README, and identical vendored binary in skipped
+    initRepo(repo, { selfContained: true, worktrees: true, harness: 'claude', homeDir: fakeHome });
+    const adrReadme = path.join(repo, 'docs/adr/README.md');
+    writeFileSync(adrReadme, '---\ncollection: true\n---\n# ADRs\n');
+    const firstUpd = updateRepo(repo, { harness: 'claude', homeDir: fakeHome });
+    assert.ok(firstUpd.copied.includes(adrReadme));
+
+    const agentsPath = path.join(repo, 'AGENTS.md');
+    const vendoredRig = path.join(repo, '.rig/bin/rig.mjs');
+    utimesSync(vendoredRig, oldTime, oldTime);
+
+    const noopUpd = updateRepo(repo, { harness: 'claude', homeDir: fakeHome });
+    assert.ok(noopUpd.skipped.includes(agentsPath));
+    assert.equal(noopUpd.copied.includes(agentsPath), false);
+    assert.ok(noopUpd.skipped.includes(adrReadme));
+    assert.equal(noopUpd.copied.includes(adrReadme), false);
+    assert.ok(noopUpd.skipped.includes(vendoredRig));
+    assert.equal(noopUpd.copied.includes(vendoredRig), false);
+    assert.equal(lstatSync(vendoredRig).mtimeMs, oldTime.getTime());
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('install, install-global, update, profile set, and model resolve accept --flag=value and out-of-order options via parseCliArgs', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-parsecli-home-'));
+  const repo = mkdtempSync(path.join(tmpdir(), 'rig-parsecli-repo-'));
+  const runRig = (...cliArgs) =>
+    spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), ...cliArgs], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: fakeHome },
+    });
+  try {
+    // 1. `rig install` with --flag=value
+    const installRes = runRig('install', `--home=${fakeHome}`, '--harnesses=codex');
+    assert.equal(installRes.status, 0, installRes.stderr);
+    assert.match(installRes.stdout, /configured \[codex\]/);
+    assert.deepEqual(readRigState(fakeHome).installedHarnesses, ['codex']);
+
+    // 2. `rig install-global` with --flag value
+    const installGlobalRes = runRig('install-global', '--home', fakeHome, '--harnesses', 'antigravity');
+    assert.equal(installGlobalRes.status, 0, installGlobalRes.stderr);
+    assert.match(installGlobalRes.stdout, /configured \[antigravity\]/);
+
+    // 3. `rig update` with --home=<dir>, --repo=<dir>, and --harness=<id>
+    initRepo(repo, { selfContained: true, worktrees: false, harness: 'codex', homeDir: fakeHome });
+    const updateRes = runRig('update', `--home=${fakeHome}`, `--repo=${repo}`, '--harness=codex');
+    assert.equal(updateRes.status, 0, updateRes.stderr);
+    assert.match(updateRes.stdout, /repos refreshed: 0, up to date: 1/);
+
+    // 4. `rig profile set` with flags before positionals and --flag=value
+    const setRes = runRig(
+      'profile',
+      'set',
+      '--harness=antigravity',
+      '--effort=high',
+      '--subagent-model=pro',
+      'worker',
+      'gemini-helium-tiered-xhigh',
+    );
+    assert.equal(setRes.status, 0, setRes.stderr);
+    assert.match(setRes.stdout, /Updated role 'worker' in profile 'antigravity-custom' \(antigravity\)/);
+    assert.match(setRes.stdout, /model=gemini-helium-tiered-xhigh, subagentModel=pro, effort=high/);
+
+    // 5. `rig model resolve` with flags before positional and --flag=value
+    const resolveRes = runRig('model', 'resolve', '--harness=claude', '--profile=claude-pro', '--json', 'verifier');
+    assert.equal(resolveRes.status, 0, resolveRes.stderr);
+    const resolved = JSON.parse(resolveRes.stdout);
+    assert.equal(resolved.harness, 'claude');
+    assert.equal(resolved.profile, 'claude-pro');
+    assert.equal(resolved.role, 'verifier');
+    assert.equal(resolved.model, 'claude-sonnet-5-5');
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 

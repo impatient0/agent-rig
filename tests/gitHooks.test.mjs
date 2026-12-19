@@ -16,6 +16,8 @@ import {
   resolveProfile,
   buildCollectionDocsIndexBlock,
   updateDocManagedDocsBlock,
+  runCheckDocs,
+  runReflowDocs,
 } from '../bin/rig.mjs';
 
 const PRE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-commit');
@@ -773,5 +775,57 @@ test('POSIX fallback hooks accept XDG cache stamps and homeDir: false disables f
     rmSync(root, { recursive: true, force: true });
     rmSync(fakeHome, { recursive: true, force: true });
     rmSync(fakeXdg, { recursive: true, force: true });
+  }
+});
+
+test('runCheckDocs, runReflowDocs, and runPreCommitHook forward custom rigRoot to doc scripts', () => {
+  const { root, git, cleanup } = makeRiggedRepo();
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-docscript-home-'));
+  const customRigRoot = mkdtempSync(path.join(tmpdir(), 'rig-docscript-root-'));
+  try {
+    mkdirSync(path.join(customRigRoot, 'scripts'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'rules'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'templates'), { recursive: true });
+    writeFileSync(path.join(customRigRoot, 'rules/AGENTS.md'), '# Custom Rules\n');
+    copyFileSync(
+      path.resolve(import.meta.dirname, '../templates/profiles.json'),
+      path.join(customRigRoot, 'templates/profiles.json'),
+    );
+    const checkScript = path.join(customRigRoot, 'scripts/check-doc-links.mjs');
+    const reflowScript = path.join(customRigRoot, 'scripts/reflow-docs.mjs');
+
+    // 1. Direct runCheckDocs / runReflowDocs prefer customRigRoot/scripts over repo .rig/scripts
+    writeFileSync(checkScript, "console.error('CUSTOM_CHECK_DOCS_MARKER'); process.exit(2);\n");
+    writeFileSync(reflowScript, "console.error('CUSTOM_REFLOW_DOCS_MARKER'); process.exit(3);\n");
+
+    const directCheck = runCheckDocs(root, { rigRoot: customRigRoot });
+    assert.equal(directCheck.status, 2);
+    assert.match(directCheck.stderr, /CUSTOM_CHECK_DOCS_MARKER/);
+
+    const directReflow = runReflowDocs(root, { check: true, rigRoot: customRigRoot });
+    assert.equal(directReflow.status, 3);
+    assert.match(directReflow.stderr, /CUSTOM_REFLOW_DOCS_MARKER/);
+
+    // 2. runPreCommitHook forwards rigRoot to runCheckDocs and runReflowDocs for main-checkout doc commits
+    mkdirSync(path.join(root, 'docs'), { recursive: true });
+    writeFileSync(path.join(root, 'docs/backlog.md'), '# Backlog\n');
+    git(root, 'add', 'docs/backlog.md');
+
+    const hookCheckFail = runPreCommitHook(root, { homeDir: fakeHome, rigRoot: customRigRoot });
+    assert.equal(hookCheckFail.status, 2);
+    assert.match(hookCheckFail.stderr, /CUSTOM_CHECK_DOCS_MARKER/);
+
+    writeFileSync(checkScript, 'process.exit(0);\n');
+    const hookReflowFail = runPreCommitHook(root, { homeDir: fakeHome, rigRoot: customRigRoot });
+    assert.equal(hookReflowFail.status, 3);
+    assert.match(hookReflowFail.stderr, /CUSTOM_REFLOW_DOCS_MARKER/);
+
+    writeFileSync(reflowScript, 'process.exit(0);\n');
+    const hookPass = runPreCommitHook(root, { homeDir: fakeHome, rigRoot: customRigRoot });
+    assert.equal(hookPass.status, 0, hookPass.stderr);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(customRigRoot, { recursive: true, force: true });
+    cleanup();
   }
 });

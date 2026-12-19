@@ -7,10 +7,13 @@ import path from 'node:path';
 import {
   loadDenyPolicy,
   evaluatePath,
-  isPathDenied,
   isSearchGlobDenied,
   isDenyPolicyFile,
 } from '../hooks/lib/deny-policy.mjs';
+
+function isPathDenied(policy, targetPath, options = {}) {
+  return evaluatePath(policy, targetPath, options).denied;
+}
 
 const RIG_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -185,8 +188,8 @@ test('evaluates symlinks and search globs accurately', () => {
 
     // Policy file detection
     assert.equal(isDenyPolicyFile('.rig/deny', { cwd: root }), true);
-    assert.equal(isDenyPolicyFile(path.join(root, '.rig/deny.local')), true);
-    assert.equal(isDenyPolicyFile(path.join(root, 'src/deny')), false);
+    assert.equal(isDenyPolicyFile(path.join(root, '.rig/deny.local'), { cwd: root }), true);
+    assert.equal(isDenyPolicyFile(path.join(root, 'src/deny'), { cwd: root }), false);
   } finally {
     cleanup();
   }

@@ -54,7 +54,7 @@ import {
   parseCliArgs,
   copyFileSafe,
 } from '../bin/rig.mjs';
-import { isRiggedRepo } from '../hooks/guard-main-checkout-edits.mjs';
+import { isRiggedRepo } from '../hooks/lib/hook-io.mjs';
 
 let suiteHome = null;
 const originalHome = process.env.HOME;
@@ -217,7 +217,7 @@ test('detectHarnesses, installRig, and updateRig manage state, hydrate roles, an
     assert.equal(detected.find((h) => h.id === 'claude').detected, true);
     assert.equal(detected.find((h) => h.id === 'codex').detected, false);
 
-    const res = installRig({ homeDir: fakeHome, detectedOnly: true });
+    const res = installRig({ homeDir: fakeHome });
     assert.deepEqual(res.installedHarnesses, ['antigravity', 'claude']);
     const wrapperBin = path.join(fakeHome, '.local/bin/rig');
     assert.ok(existsSync(wrapperBin) && !lstatSync(wrapperBin).isSymbolicLink());
@@ -315,7 +315,7 @@ test('linkSafe and updateRig are idempotent and do not recreate or re-count exis
   const testDir = mkdtempSync(path.join(tmpdir(), 'rig-linksafe-'));
   try {
     mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
-    const first = installRig({ homeDir: fakeHome, detectedOnly: true });
+    const first = installRig({ homeDir: fakeHome });
     assert.ok(first.linked.length >= 1);
     assert.equal(first.skipped.length, 0);
 
@@ -966,14 +966,14 @@ test('hydrateAntigravityHooksJson updates hooks.json commands with wrapped node 
     },
   };
 
-  const hydrated = hydrateAntigravityHooksJson(raw, { nodeBin: '/opt/nvm/node' });
+  const hydrated = hydrateAntigravityHooksJson(JSON.stringify(raw), { nodeBin: '/opt/nvm/node' });
   const hookCmd = hydrated['remote-mutation-guard'].PreToolUse[0].hooks[0].command;
   assert.match(hookCmd, /NODE="\/opt\/nvm\/node"/);
   assert.match(hookCmd, /Run 'rig update'/);
   assert.match(hookCmd, /exec "\$NODE" "\.\/hooks\/guard-remote-mutation\.mjs" --harness=antigravity/);
 
   // Re-hydrating with a different node path updates the existing wrapped command without nesting
-  const rehydrated = hydrateAntigravityHooksJson(hydrated, { nodeBin: '/new/nvm/node' });
+  const rehydrated = hydrateAntigravityHooksJson(JSON.stringify(hydrated), { nodeBin: '/new/nvm/node' });
   const rehookCmd = rehydrated['remote-mutation-guard'].PreToolUse[0].hooks[0].command;
   assert.match(rehookCmd, /NODE="\/new\/nvm\/node"/);
   assert.equal(rehookCmd.includes('/opt/nvm/node'), false);
@@ -1694,9 +1694,9 @@ test('detectRepoHarness when both plugin.json and .claude-plugin exist vs. when 
     assert.equal(detectRepoHarness(dir), 'antigravity');
     rmSync(path.join(dir, '.gemini'), { recursive: true, force: true });
 
-    // 5. Single-harness .rig.local.json overrides
+    // 5. Legacy .rig.local.json is ignored by detectRepoHarness
     writeFileSync(path.join(dir, '.rig.local.json'), JSON.stringify({ activeProfiles: { cursor: 'cursor-default' } }));
-    assert.equal(detectRepoHarness(dir), 'cursor');
+    assert.equal(detectRepoHarness(dir), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1960,6 +1960,7 @@ test('multi-environment self-contained repository lifecycle across all 4 harness
       for (const f of VENDORED_RIG_FILES) {
         assert.ok(existsSync(path.join(repo, f.dest)), `expected ${f.dest} to exist in self-contained repo for ${h.id}`);
       }
+      assert.equal(existsSync(path.join(repo, '.rig/hooks/hook-io.mjs')), false);
       assert.ok(existsSync(path.join(repo, '.rig/hooks/pre-commit')));
 
       // Verify harness dotDir layout
@@ -3662,7 +3663,7 @@ test('installRig does not record installedSkills when selectedIds is empty while
   const priorHome = mkdtempSync(path.join(tmpdir(), 'rig-install-prior-home-'));
   try {
     // 1. Fresh home with zero detected harnesses stays installedHarnesses: [] and installedSkills: []
-    const emptyRes = installRig({ homeDir: emptyHome, detectedOnly: true });
+    const emptyRes = installRig({ homeDir: emptyHome });
     assert.deepEqual(emptyRes.installedHarnesses, []);
     const emptyState = readRigState(emptyHome);
     assert.deepEqual(emptyState.installedHarnesses, []);
@@ -3670,7 +3671,7 @@ test('installRig does not record installedSkills when selectedIds is empty while
 
     // 2. Prior installed state is preserved via writeRigState merge semantics when selectedIds is []
     writeRigState(priorHome, { installedHarnesses: ['codex'], installedSkills: ['dispatch'] });
-    const priorRes = installRig({ homeDir: priorHome, detectedOnly: true });
+    const priorRes = installRig({ homeDir: priorHome });
     assert.deepEqual(priorRes.installedHarnesses, []);
     const priorState = readRigState(priorHome);
     assert.deepEqual(priorState.installedHarnesses, ['codex']);
@@ -3882,7 +3883,7 @@ test('copyFileSafe skips identical regular files under force: true and updateRep
   }
 });
 
-test('install, install-global, update, profile set, and model resolve accept --flag=value and out-of-order options via parseCliArgs', () => {
+test('install, update, profile set, and model resolve accept --flag=value and out-of-order options via parseCliArgs', () => {
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-parsecli-home-'));
   const repo = mkdtempSync(path.join(tmpdir(), 'rig-parsecli-repo-'));
   const runRig = (...cliArgs) =>
@@ -3897,10 +3898,10 @@ test('install, install-global, update, profile set, and model resolve accept --f
     assert.match(installRes.stdout, /configured \[codex\]/);
     assert.deepEqual(readRigState(fakeHome).installedHarnesses, ['codex']);
 
-    // 2. `rig install-global` with --flag value
-    const installGlobalRes = runRig('install-global', '--home', fakeHome, '--harnesses', 'antigravity');
-    assert.equal(installGlobalRes.status, 0, installGlobalRes.stderr);
-    assert.match(installGlobalRes.stdout, /configured \[antigravity\]/);
+    // 2. `rig install` with space-separated --flag value
+    const installSpaceRes = runRig('install', '--home', fakeHome, '--harnesses', 'antigravity');
+    assert.equal(installSpaceRes.status, 0, installSpaceRes.stderr);
+    assert.match(installSpaceRes.stdout, /configured \[antigravity\]/);
 
     // 3. `rig update` with --home=<dir>, --repo=<dir>, and --harness=<id>
     initRepo(repo, { selfContained: true, worktrees: false, harness: 'codex', homeDir: fakeHome });

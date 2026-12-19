@@ -5,7 +5,7 @@ import path from 'node:path';
 /**
  * Finds the nearest existing directory ancestor for a target file or directory path.
  */
-export function existingAncestor(targetPath, cwd = process.cwd()) {
+export function existingAncestor(targetPath, cwd) {
   if (typeof targetPath !== 'string' || !targetPath.trim()) return null;
   const abs = path.isAbsolute(targetPath) ? targetPath : path.resolve(cwd, targetPath);
   let dir = abs;

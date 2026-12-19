@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { checkEditTarget, existingAncestor, isRiggedRepo, ensureRepoAttached } from '../hooks/guard-main-checkout-edits.mjs';
+import { checkEditTarget, ensureRepoAttached } from '../hooks/guard-main-checkout-edits.mjs';
+import { existingAncestor, isRiggedRepo } from '../hooks/lib/hook-io.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../hooks/guard-main-checkout-edits.mjs');
 
@@ -42,21 +43,21 @@ function makeRepoWithWorktree(options = {}) {
 test('refuses an edit in the main checkout with harness-appropriate remediation and allows edits in a worktree', () => {
   const { root, wt, cleanup } = makeRepoWithWorktree();
   try {
-    const defaultReason = checkEditTarget(path.join(root, 'index.js'), { harness: 'antigravity' });
+    const defaultReason = checkEditTarget(path.join(root, 'index.js'), { cwd: root, harness: 'antigravity' });
     assert.ok(defaultReason);
     assert.match(defaultReason, /git worktree add/);
     assert.doesNotMatch(defaultReason, /EnterWorktree/);
 
-    const claudeReason = checkEditTarget(path.join(root, 'index.js'), { harness: 'claude' });
+    const claudeReason = checkEditTarget(path.join(root, 'index.js'), { cwd: root, harness: 'claude' });
     assert.ok(claudeReason);
     assert.match(claudeReason, /EnterWorktree/);
 
     // Documentation files in the main checkout are permitted
-    assert.equal(checkEditTarget(path.join(root, 'docs/backlog.md'), { harness: 'antigravity' }), null);
-    assert.equal(checkEditTarget(path.join(root, 'README.md'), { harness: 'claude' }), null);
+    assert.equal(checkEditTarget(path.join(root, 'docs/backlog.md'), { cwd: root, harness: 'antigravity' }), null);
+    assert.equal(checkEditTarget(path.join(root, 'README.md'), { cwd: root, harness: 'claude' }), null);
 
-    assert.equal(checkEditTarget(path.join(wt, 'index.js'), { harness: 'antigravity' }), null);
-    assert.equal(checkEditTarget(path.join(wt, 'src/new-file.js'), { harness: 'claude' }), null);
+    assert.equal(checkEditTarget(path.join(wt, 'index.js'), { cwd: wt, harness: 'antigravity' }), null);
+    assert.equal(checkEditTarget(path.join(wt, 'src/new-file.js'), { cwd: wt, harness: 'claude' }), null);
   } finally {
     cleanup();
   }
@@ -66,9 +67,9 @@ test('allows edits in the main checkout of an unrigged repo', () => {
   const { root, cleanup } = makeRepoWithWorktree({ rigged: false });
   try {
     assert.equal(isRiggedRepo(root), false);
-    assert.equal(checkEditTarget(path.join(root, 'index.js'), { harness: 'antigravity' }), null);
-    assert.equal(checkEditTarget(path.join(root, 'index.js'), { harness: 'claude' }), null);
-    assert.equal(checkEditTarget(path.join(root, 'src/new-file.js')), null);
+    assert.equal(checkEditTarget(path.join(root, 'index.js'), { cwd: root, harness: 'antigravity' }), null);
+    assert.equal(checkEditTarget(path.join(root, 'index.js'), { cwd: root, harness: 'claude' }), null);
+    assert.equal(checkEditTarget(path.join(root, 'src/new-file.js'), { cwd: root, harness: 'generic' }), null);
   } finally {
     cleanup();
   }
@@ -78,7 +79,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaHookFile = makeRepoWithWorktree({ rigged: 'hookFile' });
   try {
     assert.equal(isRiggedRepo(repoViaHookFile.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaHookFile.root, 'index.js'), { harness: 'antigravity' }));
+    assert.ok(checkEditTarget(path.join(repoViaHookFile.root, 'index.js'), { cwd: repoViaHookFile.root, harness: 'antigravity' }));
   } finally {
     repoViaHookFile.cleanup();
   }
@@ -86,7 +87,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaConfig = makeRepoWithWorktree({ rigged: 'config' });
   try {
     assert.equal(isRiggedRepo(repoViaConfig.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaConfig.root, 'index.js'), { harness: 'claude' }));
+    assert.ok(checkEditTarget(path.join(repoViaConfig.root, 'index.js'), { cwd: repoViaConfig.root, harness: 'claude' }));
   } finally {
     repoViaConfig.cleanup();
   }
@@ -94,7 +95,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaLegacyHookFile = makeRepoWithWorktree({ rigged: 'legacyHookFile' });
   try {
     assert.equal(isRiggedRepo(repoViaLegacyHookFile.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaLegacyHookFile.root, 'index.js'), { harness: 'antigravity' }));
+    assert.ok(checkEditTarget(path.join(repoViaLegacyHookFile.root, 'index.js'), { cwd: repoViaLegacyHookFile.root, harness: 'antigravity' }));
   } finally {
     repoViaLegacyHookFile.cleanup();
   }
@@ -102,7 +103,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaLegacyConfig = makeRepoWithWorktree({ rigged: 'legacyConfig' });
   try {
     assert.equal(isRiggedRepo(repoViaLegacyConfig.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaLegacyConfig.root, 'index.js'), { harness: 'claude' }));
+    assert.ok(checkEditTarget(path.join(repoViaLegacyConfig.root, 'index.js'), { cwd: repoViaLegacyConfig.root, harness: 'claude' }));
   } finally {
     repoViaLegacyConfig.cleanup();
   }
@@ -114,16 +115,16 @@ test('allows relative path edits issued from inside a worktree directory', () =>
     // Relative edits from worktree are allowed
     assert.equal(checkEditTarget('index.js', { cwd: wt, harness: 'antigravity' }), null);
     assert.equal(checkEditTarget('src/new-file.js', { cwd: wt, harness: 'claude' }), null);
-    assert.equal(checkEditTarget('./index.js', { cwd: wt }), null);
-    assert.equal(checkEditTarget('nested/dir/new.js', { cwd: wt }), null);
+    assert.equal(checkEditTarget('./index.js', { cwd: wt, harness: 'generic' }), null);
+    assert.equal(checkEditTarget('nested/dir/new.js', { cwd: wt, harness: 'generic' }), null);
 
     // Relative edits from rigged main checkout are refused
     assert.ok(checkEditTarget('index.js', { cwd: root, harness: 'antigravity' }));
     assert.ok(checkEditTarget('src/new-file.js', { cwd: root, harness: 'claude' }));
 
     // Documentation relative edits from main checkout are allowed
-    assert.equal(checkEditTarget('README.md', { cwd: root }), null);
-    assert.equal(checkEditTarget('docs/backlog.md', { cwd: root }), null);
+    assert.equal(checkEditTarget('README.md', { cwd: root, harness: 'generic' }), null);
+    assert.equal(checkEditTarget('docs/backlog.md', { cwd: root, harness: 'generic' }), null);
   } finally {
     cleanup();
   }
@@ -134,7 +135,7 @@ test('existingAncestor operates on absolute path and resolves relative path agai
   try {
     assert.equal(existingAncestor('index.js', wt), wt);
     assert.equal(existingAncestor('nested/dir/file.js', wt), wt);
-    assert.equal(existingAncestor(path.join(wt, 'index.js')), wt);
+    assert.equal(existingAncestor(path.join(wt, 'index.js'), root), wt);
     assert.equal(existingAncestor('index.js', root), root);
   } finally {
     cleanup();
@@ -318,7 +319,7 @@ test('checkEditTarget silently auto-attaches core.hooksPath on fresh clone durin
     assert.equal(preCheck.stdout.trim(), '');
 
     // First agent edit inside linked worktree: allowed, and auto-attaches core.hooksPath
-    const wtResult = checkEditTarget(path.join(repo.wt, 'index.js'), { harness: 'antigravity', homeDir: fakeHome });
+    const wtResult = checkEditTarget(path.join(repo.wt, 'index.js'), { cwd: repo.wt, harness: 'antigravity', homeDir: fakeHome });
     assert.equal(wtResult, null);
 
     const postCheck = spawnSync('git', ['-C', repo.root, 'config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
@@ -337,7 +338,7 @@ test('checkEditTarget silently auto-attaches core.hooksPath on fresh clone durin
   const fakeHome2 = mkdtempSync(path.join(tmpdir(), 'rig-fake-home-'));
   const repo2 = makeRepoWithWorktree({ rigged: 'hookFile' });
   try {
-    const docResult = checkEditTarget(path.join(repo2.root, 'README.md'), { harness: 'claude', homeDir: fakeHome2 });
+    const docResult = checkEditTarget(path.join(repo2.root, 'README.md'), { cwd: repo2.root, harness: 'claude', homeDir: fakeHome2 });
     assert.equal(docResult, null);
 
     const postCheck = spawnSync('git', ['-C', repo2.root, 'config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
@@ -370,6 +371,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
 
     // 1. Edit targeting inside the managed block on main checkout should be DENIED
     const deniedMain = checkEditTarget(agentsPath, {
+      cwd: repo.root,
       harness: 'antigravity',
       toolArgs: { Target: 'Rules go here.' },
     });
@@ -378,6 +380,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
 
     // 2. Edit targeting inside the managed block in a worktree should ALSO be DENIED
     const deniedWt = checkEditTarget(path.join(repo.wt, 'AGENTS.md'), {
+      cwd: repo.wt,
       harness: 'claude',
       toolArgs: { old_string: 'Rules go here.' },
     });
@@ -386,6 +389,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
 
     // 3. Edit targeting # Project Context on main checkout should be ALLOWED
     const allowedMain = checkEditTarget(agentsPath, {
+      cwd: repo.root,
       harness: 'antigravity',
       toolArgs: { Target: 'This is custom project notes.' },
     });
@@ -393,6 +397,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
 
     // 4. Overwrite write_file that strips or modifies the managed block should be DENIED
     const deniedOverwrite = checkEditTarget(agentsPath, {
+      cwd: repo.root,
       harness: 'antigravity',
       toolArgs: { Content: '# New Content without managed block\n', Append: false },
     });
@@ -401,6 +406,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
 
     // 5. Overwrite write_file that preserves the managed block should be ALLOWED
     const allowedOverwrite = checkEditTarget(agentsPath, {
+      cwd: repo.root,
       harness: 'antigravity',
       toolArgs: {
         Content: [
@@ -458,7 +464,7 @@ test('refuses edits to .rig/deny and .rig/deny.local in rigged main checkout and
     assert.equal(JSON.parse(claudeDeny.stdout).hookSpecificOutput.permissionDecision, 'deny');
 
     // Unrigged repositories remain unaffected by global hooks
-    assert.equal(checkEditTarget(path.join(unrigged.root, '.rig/deny'), { cwd: unrigged.root }), null);
+    assert.equal(checkEditTarget(path.join(unrigged.root, '.rig/deny'), { cwd: unrigged.root, harness: 'antigravity' }), null);
   } finally {
     rigged.cleanup();
     unrigged.cleanup();

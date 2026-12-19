@@ -32,7 +32,7 @@ export const MANAGED_AGENTS_HEADER = '<!-- Managed by `rig init` / `rig update`.
 
 export const MANAGED_DOCS_START = '<!-- AGENT-RIG:DOCS:START -->';
 export const MANAGED_DOCS_END = '<!-- AGENT-RIG:DOCS:END -->';
-export const MANAGED_DOCS_HEADER = '<!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->';
+const MANAGED_DOCS_HEADER = '<!-- Managed by `rig update` / `rig check-docs`. Do not edit between AGENT-RIG:DOCS:START and AGENT-RIG:DOCS:END. -->';
 
 export function extractManagedAgentsBlock(content) {
   if (typeof content !== 'string') return { block: null, before: '', after: '', hasBlock: false };
@@ -301,18 +301,12 @@ function buildIndexBlockForDir(rootDir, repoRoot, { linkPrefix = '', excludeRoot
   return lines.join('\n');
 }
 
-export function buildCollectionDocsIndexBlock(collectionDir, repoRoot = process.cwd()) {
+export function buildCollectionDocsIndexBlock(collectionDir, repoRoot) {
   const absCollectionDir = path.isAbsolute(collectionDir) ? collectionDir : path.resolve(repoRoot, collectionDir);
   return buildIndexBlockForDir(absCollectionDir, repoRoot, { excludeRootReadme: true });
 }
 
-export function buildDocsIndexBlock(repoRoot = process.cwd(), targetCollectionRel = null) {
-  if (targetCollectionRel) {
-    const colDir = path.isAbsolute(targetCollectionRel)
-      ? targetCollectionRel
-      : path.resolve(repoRoot, targetCollectionRel);
-    return buildCollectionDocsIndexBlock(colDir, repoRoot);
-  }
+export function buildDocsIndexBlock(repoRoot) {
   return buildIndexBlockForDir(path.join(repoRoot, 'docs'), repoRoot, { linkPrefix: 'docs' });
 }
 
@@ -517,7 +511,7 @@ function findFrontmatterEndLine(lines) {
   return -1;
 }
 
-function parseDoc(file, cfg = DEFAULTS) {
+function parseDoc(file, cfg) {
   const lines = readFileSync(file, 'utf8').split('\n');
   const slugs = new Set();
   const slugCounts = new Map();

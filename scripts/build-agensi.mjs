@@ -28,12 +28,12 @@ import {
   resolveProfile,
   AGENSI_PROFILE,
   RIG_ROOT,
-  MANAGED_AGENTS_START,
-  MANAGED_AGENTS_END,
-  MANAGED_AGENTS_HEADER,
 } from '../bin/rig.mjs';
 import { reflowMarkdown } from './reflow-docs.mjs';
 import {
+  MANAGED_AGENTS_START,
+  MANAGED_AGENTS_END,
+  MANAGED_AGENTS_HEADER,
   parseDocFrontmatter,
   mergeManagedAgentsFile,
   buildDocsIndexBlock,
@@ -48,7 +48,17 @@ export const TARGET_SKILLS = [
   'dispatch',
 ];
 
-export { AGENSI_PROFILE };
+// Skills excluded from standalone Agensi marketplace packages (governed by
+// docs/adr/0003-conditional-markdown-hydration-and-marketplace-bundling.md Decision 2).
+// `merge-to-main` is bundled as a reference inside `dispatch`; `code-audit`, `ground`,
+// and `handoff` remain rig-only pending ADR 0003 classification.
+export const RIG_ONLY_SKILLS = [
+  'code-audit',
+  'ground',
+  'handoff',
+  'merge-to-main',
+  'rig-update',
+];
 
 /**
  * Strips agent-only `model:` and `tools:` YAML frontmatter keys from files placed in references/.
@@ -93,7 +103,7 @@ export function stripAgentFrontmatter(content) {
  * Creates a valid PKZIP archive buffer in pure JS using node:zlib.
  * Ensures single top-level folder <topDirName>/, zero symlinks, zero hidden files.
  */
-export function createZipBuffer(entries, topDirName) {
+function createZipBuffer(entries, topDirName) {
   const localChunks = [];
   const cdChunks = [];
   let offset = 0;
@@ -242,7 +252,7 @@ function unwrapInlineCode(rawText) {
 /**
  * Rewrites Markdown links and backticked script/template citations for standalone bundling.
  */
-export function rewriteDocContent(
+function rewriteDocContent(
   content,
   { fileContext = 'root', skillName, sourcePath, bundledRefs = new Map(), hasScripts = false, hasTemplates = false },
 ) {

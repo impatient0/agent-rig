@@ -6,6 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   RIG_ROOT,
+  initRepo,
+  updateRepo,
+  runPreCommitHook,
+  runCheckDocs,
+  installRig,
+} from '../bin/rig.mjs';
+import {
   MANAGED_DOCS_START,
   MANAGED_DOCS_END,
   parseDocFrontmatter,
@@ -16,12 +23,7 @@ import {
   extractManagedAgentsBlock,
   extractManagedDocsBlock,
   mergeManagedAgentsFile,
-  initRepo,
-  updateRepo,
-  runPreCommitHook,
-  runCheckDocs,
-  installRig,
-} from '../bin/rig.mjs';
+} from '../scripts/check-doc-links.mjs';
 import { checkEditTarget } from '../hooks/guard-main-checkout-edits.mjs';
 
 const CHECKER = path.resolve(RIG_ROOT, 'scripts/check-doc-links.mjs');
@@ -217,8 +219,8 @@ test('mergeManagedAgentsFile emits preamble above AGENT-RIG:START exactly once',
   assert.equal(canonicalized.split(preamble).length - 1, 1);
 });
 
-test('buildDocsIndexBlock targetCollectionRel delegates to buildCollectionDocsIndexBlock', () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'build-docs-delegate-'));
+test('buildCollectionDocsIndexBlock indexes collection children while buildDocsIndexBlock indexes docs/ collections', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'build-docs-collection-'));
   try {
     mkdirSync(path.join(dir, 'docs', 'guides'), { recursive: true });
     writeFileSync(
@@ -228,10 +230,10 @@ test('buildDocsIndexBlock targetCollectionRel delegates to buildCollectionDocsIn
     writeFileSync(path.join(dir, 'docs', 'guides', 'start.md'), '# Start\n');
 
     const colBlock = buildCollectionDocsIndexBlock(path.join(dir, 'docs', 'guides'), dir);
-    const delegatedBlock = buildDocsIndexBlock(dir, 'docs/guides');
-    assert.equal(delegatedBlock, colBlock);
+    const rootBlock = buildDocsIndexBlock(dir);
     assert.ok(colBlock.includes('- [`start.md`](start.md) — Start'));
     assert.equal(colBlock.includes('README.md'), false);
+    assert.ok(rootBlock.includes('- [`docs/guides/README.md`](docs/guides/README.md) — Guides — Guides.'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -278,6 +280,7 @@ test('guard-main-checkout-edits rejects edits inside AGENT-RIG:DOCS block', () =
 
     // Edit targeting inside docs block is blocked
     const denyEdit = checkEditTarget('AGENTS.md', {
+      harness: 'antigravity',
       cwd: dir,
       toolArgs: { Target: '- [`docs/backlog.md`](docs/backlog.md)' },
     });
@@ -285,6 +288,7 @@ test('guard-main-checkout-edits rejects edits inside AGENT-RIG:DOCS block', () =
 
     // Edit targeting user context is allowed
     const allowEdit = checkEditTarget('AGENTS.md', {
+      harness: 'antigravity',
       cwd: dir,
       toolArgs: { Target: 'User context.' },
     });

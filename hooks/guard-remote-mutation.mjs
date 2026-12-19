@@ -20,10 +20,6 @@ import {
   traverseShellCommand,
 } from './lib/shell-parser.mjs';
 
-function toTokens(segOrTokens) {
-  return Array.isArray(segOrTokens) ? segOrTokens : tokenize(segOrTokens);
-}
-
 function getCurrentBranch(cwd) {
   try {
     const res = spawnSync('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
@@ -48,8 +44,7 @@ const PUSH_FLAGS_WITH_ARG = new Set([
   '--exec',
 ]);
 
-function checkGitPush(segOrTokens, cwd, homeDir) {
-  const tokens = toTokens(segOrTokens);
+function checkGitPush(tokens, cwd, homeDir) {
   const { bin, rest } = stripWrappers(tokens);
   if (bin !== 'git') return null;
 
@@ -151,8 +146,8 @@ function checkGitPush(segOrTokens, cwd, homeDir) {
  * Prevents agents from silently mutating the agent-rig remote host allowlist itself.
  * Only canonical read-only `--list` and standalone `--help` / `-h` invocations pass unprompted.
  */
-function checkRigAllowMutation(segOrTokens) {
-  const { bin, rest } = stripWrappers(toTokens(segOrTokens));
+function checkRigAllowMutation(tokens) {
+  const { bin, rest } = stripWrappers(tokens);
   if (!bin) return null;
 
   let subIdx = -1;
@@ -391,8 +386,8 @@ function extractRemoteSpecHost(arg, { allowDoubleColon = false } = {}) {
   return { isRemote: false, host: null };
 }
 
-function checkSshTransport(segOrTokens, allowedHosts) {
-  const { bin, rest } = stripWrappers(toTokens(segOrTokens));
+function checkSshTransport(tokens, allowedHosts) {
+  const { bin, rest } = stripWrappers(tokens);
   if (bin !== 'ssh' && bin !== 'scp' && bin !== 'sftp' && bin !== 'rsync') {
     return null;
   }
@@ -535,8 +530,7 @@ function checkSshTransport(segOrTokens, allowedHosts) {
 const DOCKER_HOST_ENV_REASON = 'sets `DOCKER_HOST` to target a non-default Docker daemon';
 const DOCKER_FLAG_REASON = 'targets a remote Docker daemon (`-H` / `--host` / `--context`)';
 
-function checkDockerRemote(segOrTokens, allowedHosts) {
-  const tokens = toTokens(segOrTokens);
+function checkDockerRemote(tokens, allowedHosts) {
   const { bin, rest, envAssignments } = stripWrappers(tokens);
 
   let foundEnv = false;
@@ -897,12 +891,6 @@ export function evaluateCommand(command, cwd = process.cwd(), options = {}) {
   }
 
   return { decision: 'allow', explicitAllow: false, reason: null };
-}
-
-export function checkCommand(command, cwd = process.cwd(), optionsOrDepth = 0) {
-  const options = typeof optionsOrDepth === 'object' && optionsOrDepth !== null ? optionsOrDepth : {};
-  const res = evaluateCommand(command, cwd, options);
-  return res.decision === 'ask' ? res.reason : null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

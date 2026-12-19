@@ -10,11 +10,13 @@ import {
   installRig,
   ejectRepo,
   buildManagedAgentsBlock,
-  extractManagedAgentsBlock,
-  mergeManagedAgentsFile,
   resolveProfile,
   RIG_ROOT,
 } from '../bin/rig.mjs';
+import {
+  extractManagedAgentsBlock,
+  mergeManagedAgentsFile,
+} from '../scripts/check-doc-links.mjs';
 import { checkEditTarget } from '../hooks/guard-main-checkout-edits.mjs';
 
 function makeTestEnv(fakeHome) {
@@ -286,6 +288,7 @@ test('integration: unrigged repositories are completely exempt from global rules
 
     // PreToolUse guard allows editing files in unrigged main checkout (returns null)
     const check = checkEditTarget(docFile, {
+      harness: 'antigravity',
       cwd: unriggedRepo,
       homeDir: fakeHome,
     });

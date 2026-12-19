@@ -995,7 +995,7 @@ export function writeRigState(homeDir, patch, { replace = false } = {}) {
   return next;
 }
 
-function copyFileSafe(src, dest, { force = false, copied = [], skipped = [], executable = false } = {}) {
+export function copyFileSafe(src, dest, { force = false, copied = [], skipped = [], executable = false } = {}) {
   if (isSamePath(src, dest)) {
     skipped.push(dest);
     return false;
@@ -1003,6 +1003,26 @@ function copyFileSafe(src, dest, { force = false, copied = [], skipped = [], exe
   if ((existsSync(dest) || isSymlink(dest)) && !force) {
     skipped.push(dest);
     return false;
+  }
+  if (force) {
+    try {
+      const srcStat = lstatSync(src);
+      const destStat = lstatSync(dest);
+      if (
+        srcStat.isFile() &&
+        !srcStat.isSymbolicLink() &&
+        destStat.isFile() &&
+        !destStat.isSymbolicLink() &&
+        (!executable || (destStat.mode & 0o111) === 0o111) &&
+        srcStat.size === destStat.size &&
+        readFileSync(src).equals(readFileSync(dest))
+      ) {
+        skipped.push(dest);
+        return false;
+      }
+    } catch {
+      // Source or destination missing/unreadable; proceed to copy.
+    }
   }
   mkdirSync(path.dirname(dest), { recursive: true });
   if (isSymlink(dest)) rmSync(dest, { recursive: true, force: true });
@@ -1687,7 +1707,11 @@ export function installRig({
     else throw new Error(`Unknown harness id: ${id}`);
   }
 
-  writeRigState(homeDir, { installedHarnesses: selectedIds, installedSkills: currentSkills, nodeBin: resolvedNodeBin });
+  writeRigState(homeDir, {
+    installedHarnesses: selectedIds,
+    installedSkills: selectedIds.length > 0 ? currentSkills : [],
+    nodeBin: resolvedNodeBin,
+  });
 
   if (existsSync(path.join(rigRoot, '.git'))) {
     attachMainCheckout(rigRoot);
@@ -1877,6 +1901,13 @@ function getClaudeSettingsUpdatePlan(dotDir, { rigRoot, isWorktree }) {
   return { settingsPath, needsUpdate: true, nextSettings: merged };
 }
 
+// Normalize null/undefined so resolveProfile's homeDir = homedir() default applies,
+// while preserving explicit homeDir === false to avoid reading host $HOME (ADR 0005).
+function normalizeProfileOpts(rigRoot, homeDir) {
+  if (homeDir === false) return { rigRoot, homeDir: false };
+  return homeDir ? { rigRoot, homeDir } : { rigRoot };
+}
+
 export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = RIG_ROOT, homeDir = null } = {}) {
   const dir = path.resolve(targetDir);
   if (!existsSync(dir)) {
@@ -1884,7 +1915,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
   }
 
   const isRigRoot = isSamePath(dir, rigRoot);
-  const profileOpts = homeDir ? { rigRoot, homeDir } : { rigRoot };
+  const profileOpts = normalizeProfileOpts(rigRoot, homeDir);
   const pendingFiles = [];
 
   const legacyPreCommit = path.join(dir, 'scripts/git-hooks/pre-commit');
@@ -2271,7 +2302,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
   }
 
   const agentsPath = path.join(dir, 'AGENTS.md');
-  const profileOpts = homeDir ? { rigRoot, homeDir } : { rigRoot };
+  const profileOpts = normalizeProfileOpts(rigRoot, homeDir);
   if (existsSync(agentsPath)) {
     try {
       const existing = readFileSync(agentsPath, 'utf8');
@@ -2286,6 +2317,8 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
         if (updated !== existing) {
           writeFileSync(agentsPath, updated, 'utf8');
           copied.push(agentsPath);
+        } else {
+          skipped.push(agentsPath);
         }
       }
     } catch {
@@ -2308,6 +2341,8 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
               if (updated !== existing) {
                 writeFileSync(readmePath, updated, 'utf8');
                 copied.push(readmePath);
+              } else {
+                skipped.push(readmePath);
               }
             }
           }
@@ -3430,13 +3465,7 @@ export function initRepo(
     }
   }
 
-  // Normalize null/undefined so resolveProfile's homeDir = homedir() default applies,
-  // while preserving explicit homeDir === false to avoid reading host $HOME (ADR 0005).
-  const profileOpts = homeDir === false
-    ? { rigRoot, homeDir: false }
-    : homeDir
-      ? { rigRoot, homeDir }
-      : { rigRoot };
+  const profileOpts = normalizeProfileOpts(rigRoot, homeDir);
 
   if (selfContained) {
     let targetHarnesses = [];
@@ -3454,8 +3483,8 @@ export function initRepo(
       }
       if (repoDetected.size > 0) {
         targetHarnesses = [...repoDetected];
-      } else if (homeDir) {
-        targetHarnesses = detectHarnesses(homeDir).filter((d) => d.detected).map((d) => d.id);
+      } else if (homeDir !== false) {
+        targetHarnesses = detectHarnesses(homeDir || homedir()).filter((d) => d.detected).map((d) => d.id);
       }
     }
     if (targetHarnesses.length === 0) {
@@ -4036,28 +4065,28 @@ export function statusRepo(targetDir = process.cwd(), { homeDir = homedir(), rig
   };
 }
 
-function resolveDocScript(scriptName, targetDir = process.cwd()) {
+function resolveDocScript(scriptName, targetDir = process.cwd(), { rigRoot = RIG_ROOT } = {}) {
   const candidates = [
-    path.join(RIG_ROOT, 'scripts', scriptName),
-    path.join(RIG_ROOT, '../scripts', scriptName),
+    path.join(rigRoot, 'scripts', scriptName),
+    path.join(rigRoot, '../scripts', scriptName),
     path.join(targetDir, '.rig/scripts', scriptName),
     path.join(targetDir, 'scripts', scriptName),
   ];
   for (const c of candidates) {
     if (existsSync(c)) return c;
   }
-  return path.join(RIG_ROOT, 'scripts', scriptName);
+  return path.join(rigRoot, 'scripts', scriptName);
 }
 
-export function runCheckDocs(targetDir = process.cwd(), { fix = false } = {}) {
-  const script = resolveDocScript('check-doc-links.mjs', targetDir);
+export function runCheckDocs(targetDir = process.cwd(), { fix = false, rigRoot = RIG_ROOT } = {}) {
+  const script = resolveDocScript('check-doc-links.mjs', targetDir, { rigRoot });
   const args = [script, path.resolve(targetDir)];
   if (fix) args.push('--fix');
   return spawnSync(process.execPath, args, { encoding: 'utf8' });
 }
 
-export function runReflowDocs(targetDir = process.cwd(), { check = false } = {}) {
-  const script = resolveDocScript('reflow-docs.mjs', targetDir);
+export function runReflowDocs(targetDir = process.cwd(), { check = false, rigRoot = RIG_ROOT } = {}) {
+  const script = resolveDocScript('reflow-docs.mjs', targetDir, { rigRoot });
   const args = [script, path.resolve(targetDir)];
   if (check) args.push('--check');
   return spawnSync(process.execPath, args, { encoding: 'utf8' });
@@ -4307,7 +4336,7 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
 
       if (isAllowedDirectCommit) {
         if (hasDocFiles) {
-          const checkRes = runCheckDocs(repoRoot);
+          const checkRes = runCheckDocs(repoRoot, { rigRoot });
           if (checkRes.status !== 0) {
             return {
               status: checkRes.status ?? 1,
@@ -4315,7 +4344,7 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
               stderr: checkRes.stderr || '',
             };
           }
-          const reflowRes = runReflowDocs(repoRoot, { check: true });
+          const reflowRes = runReflowDocs(repoRoot, { check: true, rigRoot });
           if (reflowRes.status !== 0) {
             return {
               status: reflowRes.status ?? 1,
@@ -4539,14 +4568,14 @@ async function main() {
   const force = args.includes('--force');
 
   if (cmd === 'install' || cmd === 'install-global') {
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
+    const { options } = parseCliArgs(args.slice(1), ['--home', '--harnesses']);
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
     const detectedOnly = args.includes('--detected');
 
     let harnesses = null;
-    const hIdx = args.findIndex((a) => a === '--harnesses' || a.startsWith('--harnesses='));
-    if (hIdx !== -1) {
-      const raw = args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1] ?? '';
+    if (options.has('--harnesses')) {
+      const raw = options.get('--harnesses') ?? '';
       harnesses = raw.split(',').map((s) => s.trim()).filter(Boolean);
     } else if (!detectedOnly && process.stdin.isTTY) {
       const discovered = detectHarnesses(homeDir);
@@ -4560,13 +4589,13 @@ async function main() {
   }
 
   if (cmd === 'update') {
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
-    const repoIdx = args.indexOf('--repo');
-    const repoDir = repoIdx !== -1 && args[repoIdx + 1] ? path.resolve(args[repoIdx + 1]) : null;
+    const { options } = parseCliArgs(args.slice(1), ['--home', '--repo', '--harness']);
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
+    const rawRepo = options.get('--repo');
+    const repoDir = rawRepo ? path.resolve(rawRepo) : null;
     const allRepos = args.includes('--all');
-    const hIdx = args.findIndex((a) => a === '--harness' || a.startsWith('--harness='));
-    const harness = hIdx !== -1 ? (args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1]) : null;
+    const harness = options.get('--harness') || null;
     const res = updateRig({ homeDir, repoDir, allRepos, harness });
     console.log(`rig update: synced [${res.installedHarnesses.join(', ')}]`);
     console.log(
@@ -4615,20 +4644,22 @@ async function main() {
       return;
     }
     if (sub === 'set') {
-      const role = args[2];
-      const model = args[3];
+      const { positionals, options } = parseCliArgs(args.slice(2), [
+        '--effort',
+        '--subagent-model',
+        '--profile',
+        '--harness',
+      ]);
+      const role = positionals[0];
+      const model = positionals[1];
       if (!role || !model) {
         console.error('Error: usage: rig profile set <role> <model> [--effort <level>] [--subagent-model <selector>] [--profile <name>] [--harness <id>]');
         process.exit(1);
       }
-      const effortIdx = args.indexOf('--effort');
-      const effort = effortIdx !== -1 ? args[effortIdx + 1] : null;
-      const subIdx = args.indexOf('--subagent-model');
-      const subagentModel = subIdx !== -1 ? args[subIdx + 1] : null;
-      const profIdx = args.indexOf('--profile');
-      const profileName = profIdx !== -1 ? args[profIdx + 1] : null;
-      const hIdx = args.indexOf('--harness');
-      const harness = hIdx !== -1 ? args[hIdx + 1] : null;
+      const effort = options.get('--effort') || null;
+      const subagentModel = options.get('--subagent-model') || null;
+      const profileName = options.get('--profile') || null;
+      const harness = options.get('--harness') || null;
 
       const res = setProfileRole(role, model, { effort, subagentModel, profileName, harness, rigRoot: RIG_ROOT, homeDir: homedir() });
       console.log(`Updated role '${res.role}' in profile '${res.profileName}' (${res.harness}): model=${res.model}, subagentModel=${res.subagentModel}, effort=${res.effort}. Re-hydrated harnesses.`);
@@ -4641,16 +4672,15 @@ async function main() {
   if (cmd === 'model') {
     const sub = args[1];
     if (sub === 'resolve') {
-      const role = args[2];
+      const { positionals, options } = parseCliArgs(args.slice(2), ['--harness', '--profile']);
+      const role = positionals[0];
       if (!role) {
         console.error('Error: specify role: rig model resolve <role> [--harness <id>] [--profile <name>] [--json]');
         process.exit(1);
       }
       const json = args.includes('--json');
-      const hIdx = args.indexOf('--harness');
-      const harness = hIdx !== -1 ? args[hIdx + 1] : null;
-      const pIdx = args.indexOf('--profile');
-      const profileName = pIdx !== -1 ? args[pIdx + 1] : null;
+      const harness = options.get('--harness') || null;
+      const profileName = options.get('--profile') || null;
 
       const res = resolveRoleModel(role, { harness, profileName, rigRoot: RIG_ROOT });
       if (json) {

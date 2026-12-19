@@ -11,14 +11,6 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Do next
 <!-- High-leverage, unblocked, spec-complete items ready for immediate execution or dispatch (Open Decisions = 0, identified Core files, and verification command). -->
 
-- **Handle `--help`/`-h` in `rig allow remote` and align `checkRigAllowMutation` with canonical flags (`--help`, removed `-l`/`--repo`/positional `list`):**
-  In `bin/rig.mjs` (`lines 4775–4825`), `rig allow remote` rejects unknown `-*` flags (so `--help`/`-h` exits 1 as an unknown option rather than printing usage cleanly), while `checkRigAllowMutation` (`hooks/guard-remote-mutation.mjs:181–202`) short-circuits to read-only allow whenever `hasHelpFlag` is true or when removed aliases (`-l`, `--repo`, or positional `list`) appear — creating a live guard bypass where `rig allow remote list` bypasses the guard while `bin/rig.mjs` allowlists a host named `list`, and where `rig allow remote prod-box --help` or `rig allow remote --clear --help` bypasses mutating-flag checks.
-  Handle `--help`/`-h` in `bin/rig.mjs` `rig allow remote` (printing usage and exiting 0 without mutating), restrict `hasHelpFlag` in `checkRigAllowMutation` so it never overrides `hasMutateFlag` or positional host arguments, remove the dead `-l`, `--repo`, and positional `list` read-only branches from `checkRigAllowMutation`, and add regression tests in `tests/cli.test.mjs` and `tests/guard-remote-mutation.test.mjs`.
-  Gear / Wave:
-  Gear 2. Core files:
-  `bin/rig.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`.
-  Verification: `npm test && node bin/rig.mjs status`.
-
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
@@ -63,6 +55,12 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
   Clear `allSegmentsAllowlistedOrCd` whenever nested-shell traversal skips an empty or depth-exceeded command, propagate piped-subshell `isPiped` status to stages inside a subshell followed by `|` while keeping `hooks/lib/shell-parser.mjs` lean per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md) Decision 2, and add regression tests in `tests/shellParser.test.mjs`, `tests/guard-remote-mutation.test.mjs`, and `tests/guard-secret-exposure.test.mjs`.
   Core files: `hooks/lib/shell-parser.mjs`, `hooks/guard-remote-mutation.mjs`, `tests/shellParser.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
   Verification: `npm test`.
+
+- **Harden remaining `bin/rig.mjs` edge cases (`copyFileSafe` symlink-over-file `EEXIST`, `updateRepo` `autoCommit` `homeDir: false`, `initRepo` unchanged collection `skipped`, and `rig allow remote` `--` separator):**
+  In `bin/rig.mjs`, `copyFileSafe` (`line 1029`) only unlinks `dest` when `isSymlink(dest)` so `cpSync` throws `EEXIST` when `src` is a symlink and `dest` is an existing regular file, `updateRepo`'s `autoCommit` block (`line 2708`) falls back to host `~/.local/bin` when `homeDir === false`, `initRepo` (`line 3746`) does not push unchanged collection `README.md` files under `docs/` into `skipped`, and `rig allow remote` (`line 4855`) rejects `--` as an unknown option while `checkRigAllowMutation` (`hooks/guard-remote-mutation.mjs:177`) treats `--` as end-of-options.
+  Handle symlink-over-regular-file replacement cleanly in `copyFileSafe`, honor `homeDir === false` in `updateRepo`'s `autoCommit` env resolution, push unchanged collection `README.md` paths into `skipped` in `initRepo`, support `--` end-of-options in `rig allow remote`, and add regression tests in `tests/cli.test.mjs`.
+  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`.
+  Verification: `npm test && node bin/rig.mjs status`.
 
 ## Gated on an in-flight milestone
 <!-- Clear scope, but blocked until a named feature or refactor lands; must state the exact unblocking condition. -->

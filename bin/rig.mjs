@@ -1421,7 +1421,7 @@ function installForClaude(homeDir, { force = false, hydrated = [], linked = [], 
   for (const sub of ['skills', 'agents', 'rules']) {
     pruneRigSymlinks(path.join(claudeDir, sub), { rigRoot, pruned });
   }
-  pruneDanglingRigSymlinks(path.join(claudeDir, 'hooks'), pruned);
+  pruneDanglingRigSymlinks(path.join(claudeDir, 'hooks'), pruned, rigRoot);
 
   for (const oldSkill of obsoleteSkills) {
     const p = path.join(claudeDir, 'skills', oldSkill);
@@ -3206,7 +3206,9 @@ export function attachRepo(targetDir = process.cwd(), { homeDir = homedir(), for
     }
   }
   if (existsSync(path.join(mainCheckout, '.rig')) || existsSync(path.join(mainCheckout, 'AGENTS.md'))) {
-    for (const gateRule of ['ui-change-gate.md', 'contract-change-gate.md']) {
+    // Vendor universal and gate rules into repo-local .rig/rules/
+    // (governed by docs/adr/0004-strict-unrigged-repository-isolation.md Decision 4).
+    for (const gateRule of ['AGENTS.md', 'ui-change-gate.md', 'contract-change-gate.md']) {
       const srcRule = path.join(rigRoot, 'rules', gateRule);
       const destRule = path.join(mainCheckout, '.rig/rules', gateRule);
       if (existsSync(srcRule) && !existsSync(destRule)) {
@@ -3294,13 +3296,13 @@ export function initRepo(
   const skipped = [];
   const merged = [];
 
-  copyFileSafe(path.join(RIG_ROOT, 'templates/docs/backlog.md'), path.join(dir, 'docs/backlog.md'), {
+  copyFileSafe(path.join(rigRoot, 'templates/docs/backlog.md'), path.join(dir, 'docs/backlog.md'), {
     force,
     copied,
     skipped,
   });
   copyFileSafe(
-    path.join(RIG_ROOT, 'templates/docs/adr/0001-record-architecture-decisions.md'),
+    path.join(rigRoot, 'templates/docs/adr/0001-record-architecture-decisions.md'),
     path.join(dir, 'docs/adr/0001-record-architecture-decisions.md'),
     { force, copied, skipped },
   );
@@ -3308,7 +3310,7 @@ export function initRepo(
 
   if (ui) {
     copyFileSafe(
-      path.join(RIG_ROOT, 'templates/docs/design/mockup-scaffold.html'),
+      path.join(rigRoot, 'templates/docs/design/mockup-scaffold.html'),
       path.join(dir, 'docs/design/mockup-scaffold.html'),
       { force, copied, skipped },
     );
@@ -3316,7 +3318,7 @@ export function initRepo(
 
   if (roadmap) {
     copyFileSafe(
-      path.join(RIG_ROOT, 'templates/docs/roadmap.md'),
+      path.join(rigRoot, 'templates/docs/roadmap.md'),
       path.join(dir, 'docs/roadmap.md'),
       { force, copied, skipped },
     );
@@ -3898,7 +3900,7 @@ export function statusRepo(targetDir = process.cwd(), { homeDir = homedir(), rig
   // third-party core.hooksPath like .husky, or after rig eject) report mode: 'unrigged'
   // (governed by docs/adr/0004-strict-unrigged-repository-isolation.md).
   const isRigged = isRiggedRepo(dir);
-  const selfContained = isRigged && isSelfContainedRepo(dir);
+  const selfContained = isRigged && isSelfContainedRepo(dir, { rigRoot });
 
   let mode = 'unrigged';
   if (selfContained) {
@@ -3909,29 +3911,47 @@ export function statusRepo(targetDir = process.cwd(), { homeDir = homedir(), rig
 
   const state = readRigState(homeDir);
   const currentSkills = existsSync(path.join(rigRoot, 'skills')) ? listSkills(path.join(rigRoot, 'skills')) : null;
-  let globalSkills = (state.installedSkills || [])
-    .filter((s) => !currentSkills || currentSkills.includes(s))
-    .slice()
-    .sort();
-  if (globalSkills.length === 0 && currentSkills) {
-    globalSkills = currentSkills;
-  }
-
   const standardGuards = [
     'guard-main-checkout-edits.mjs',
     'guard-remote-mutation.mjs',
     'guard-secret-exposure.mjs',
     'guard-symlinked-node-modules.mjs',
   ];
-  let hooksGlobal = [];
+  const installedHarnesses = Array.isArray(state.installedHarnesses) ? state.installedHarnesses : [];
+  const hasAntigravityHooks = existsSync(path.join(homeDir, '.gemini/config/plugins/agent-rig/hooks.json'));
+  const hasClaudeHooks = standardGuards.some((g) => existsSync(path.join(homeDir, '.claude/hooks', g)));
   const hasGlobalHarness =
-    (state.installedHarnesses && state.installedHarnesses.length > 0) ||
-    existsSync(path.join(homeDir, '.gemini/config/plugins/agent-rig/hooks.json')) ||
-    existsSync(path.join(homeDir, '.claude/hooks')) ||
-    existsSync(path.join(rigRoot, 'hooks'));
+    installedHarnesses.length > 0 ||
+    hasAntigravityHooks ||
+    hasClaudeHooks;
+  const hasGlobalHookHarness =
+    hasAntigravityHooks ||
+    hasClaudeHooks ||
+    installedHarnesses.some((h) => h === 'antigravity' || h === 'claude');
+
+  let globalSkills = [];
   if (hasGlobalHarness) {
-    hooksGlobal = [...standardGuards];
+    globalSkills = (state.installedSkills || [])
+      .filter((s) => !currentSkills || currentSkills.includes(s))
+      .slice()
+      .sort();
+    if (globalSkills.length === 0) {
+      const globalSkillSet = new Set();
+      for (const sd of [
+        path.join(homeDir, '.gemini/config/plugins/agent-rig/skills'),
+        path.join(homeDir, '.claude/skills'),
+        path.join(homeDir, '.codex/skills'),
+        path.join(homeDir, '.cursor/skills'),
+      ]) {
+        for (const s of listSkills(sd)) {
+          if (!currentSkills || currentSkills.includes(s)) globalSkillSet.add(s);
+        }
+      }
+      globalSkills = [...globalSkillSet].sort();
+    }
   }
+
+  const hooksGlobal = hasGlobalHookHarness ? [...standardGuards] : [];
 
   const skillsEffective = mode === 'unrigged' ? skillsLocal : [...new Set([...skillsLocal, ...globalSkills])].sort();
   const hooksEffective = mode === 'unrigged' ? hooksLocal : [...new Set([...hooksLocal, ...hooksGlobal])].sort();
@@ -3997,7 +4017,7 @@ export function runReflowDocs(targetDir = process.cwd(), { check = false } = {})
   return spawnSync(process.execPath, args, { encoding: 'utf8' });
 }
 
-export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir() } = {}) {
+export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(), rigRoot = RIG_ROOT } = {}) {
   const dir = path.resolve(targetDir);
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
 
@@ -4031,15 +4051,23 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
     if (status !== 'D') {
       const stagedShow = git('show', ':AGENTS.md');
       if (stagedShow.status === 0) {
+        const headShow = git('show', 'HEAD:AGENTS.md');
+        const headAgents = headShow.status === 0 ? extractManagedAgentsBlock(headShow.stdout) : { block: null, hasBlock: false };
         const { block: stagedBlock, hasBlock: stagedHasBlock } = extractManagedAgentsBlock(stagedShow.stdout);
+        if (headAgents.hasBlock && !stagedHasBlock) {
+          return {
+            status: 1,
+            stdout: '',
+            stderr:
+              'pre-commit: refusing commit with removed agent-rig managed block in AGENTS.md.\n' +
+              'The block between <!-- AGENT-RIG:START --> and <!-- AGENT-RIG:END --> is managed by agent-rig.\n' +
+              "Run 'rig update' to refresh it, or restore the block from HEAD.\n",
+          };
+        }
         if (stagedHasBlock) {
           let matches = false;
-          const headShow = git('show', 'HEAD:AGENTS.md');
-          if (headShow.status === 0) {
-            const { block: headBlock, hasBlock: headHasBlock } = extractManagedAgentsBlock(headShow.stdout);
-            if (headHasBlock && headBlock.trim() === stagedBlock.trim()) {
-              matches = true;
-            }
+          if (headAgents.hasBlock && headAgents.block.trim() === stagedBlock.trim()) {
+            matches = true;
           }
           if (!matches) {
             try {
@@ -4048,9 +4076,12 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
                 ? repoRoot
                 : existsSync(path.join(repoRoot, '.rig/rules/AGENTS.md'))
                   ? path.join(repoRoot, '.rig')
-                  : RIG_ROOT;
-              const resolvedProfile = resolveProfile(tHarness, { rigRoot: effectiveRigRoot });
-              const isSelf = isSelfContainedRepo(repoRoot);
+                  : rigRoot;
+              const profileRigRoot = existsSync(path.join(effectiveRigRoot, 'templates', 'profiles.json'))
+                ? effectiveRigRoot
+                : rigRoot;
+              const resolvedProfile = resolveProfile(tHarness, { rigRoot: profileRigRoot, homeDir });
+              const isSelf = isSelfContainedRepo(repoRoot, { rigRoot });
               const canonicalBlock = buildManagedAgentsBlock(resolvedProfile, { rigRoot: effectiveRigRoot, isSelfContained: isSelf });
               if (canonicalBlock.trim() === stagedBlock.trim()) {
                 matches = true;
@@ -4074,7 +4105,6 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
         const { block: stagedDocsBlock, hasBlock: stagedHasDocsBlock } = extractManagedDocsBlock(stagedShow.stdout);
         if (stagedHasDocsBlock) {
           let docsMatches = false;
-          const headShow = git('show', 'HEAD:AGENTS.md');
           if (headShow.status === 0) {
             const { block: headDocsBlock, hasBlock: headHasDocsBlock } = extractManagedDocsBlock(headShow.stdout);
             if (headHasDocsBlock && headDocsBlock.trim() === stagedDocsBlock.trim()) {
@@ -4103,48 +4133,48 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
           }
         }
       }
+    }
+  }
 
-      for (const line of stagedLines) {
-        const tabIdx = line.indexOf('\t');
-        if (tabIdx === -1) continue;
-        const status = line.slice(0, tabIdx).trim();
-        if (status === 'D') continue;
-        const stagedFile = line.slice(tabIdx + 1).trim().replace(/\\/g, '/');
-        if (stagedFile !== 'AGENTS.md' && stagedFile.endsWith('README.md') && stagedFile.startsWith('docs/')) {
-          const colShow = git('show', `:${stagedFile}`);
-          if (colShow.status === 0) {
-            const { block: stagedDocsBlock, hasBlock: stagedHasDocsBlock } = extractManagedDocsBlock(colShow.stdout);
-            if (stagedHasDocsBlock) {
-              let docsMatches = false;
-              const headShow = git('show', `HEAD:${stagedFile}`);
-              if (headShow.status === 0) {
-                const { block: headDocsBlock, hasBlock: headHasDocsBlock } = extractManagedDocsBlock(headShow.stdout);
-                if (headHasDocsBlock && headDocsBlock.trim() === stagedDocsBlock.trim()) {
-                  docsMatches = true;
-                }
-              }
-              if (!docsMatches) {
-                try {
-                  const colDir = path.dirname(path.join(repoRoot, stagedFile));
-                  const canonicalDocsBlock = buildCollectionDocsIndexBlock(colDir, repoRoot);
-                  if (canonicalDocsBlock.trim() === stagedDocsBlock.trim()) {
-                    docsMatches = true;
-                  }
-                } catch {
-                  // ignore
-                }
-              }
-              if (!docsMatches) {
-                return {
-                  status: 1,
-                  stdout: '',
-                  stderr:
-                    `pre-commit: refusing commit with modified agent-rig documentation index in ${stagedFile}.\n` +
-                    'The block between <!-- AGENT-RIG:DOCS:START --> and <!-- AGENT-RIG:DOCS:END --> is managed by agent-rig.\n' +
-                    "Run 'rig update' or 'rig check-docs --fix' to refresh it, or restore the block from HEAD.\n",
-                };
-              }
+  for (const line of stagedLines) {
+    const tabIdx = line.indexOf('\t');
+    if (tabIdx === -1) continue;
+    const status = line.slice(0, tabIdx).trim();
+    if (status === 'D') continue;
+    const stagedFile = line.slice(tabIdx + 1).trim().replace(/\\/g, '/');
+    if (stagedFile !== 'AGENTS.md' && stagedFile.endsWith('README.md') && stagedFile.startsWith('docs/')) {
+      const colShow = git('show', `:${stagedFile}`);
+      if (colShow.status === 0) {
+        const { block: stagedDocsBlock, hasBlock: stagedHasDocsBlock } = extractManagedDocsBlock(colShow.stdout);
+        if (stagedHasDocsBlock) {
+          let docsMatches = false;
+          const headShow = git('show', `HEAD:${stagedFile}`);
+          if (headShow.status === 0) {
+            const { block: headDocsBlock, hasBlock: headHasDocsBlock } = extractManagedDocsBlock(headShow.stdout);
+            if (headHasDocsBlock && headDocsBlock.trim() === stagedDocsBlock.trim()) {
+              docsMatches = true;
             }
+          }
+          if (!docsMatches) {
+            try {
+              const colDir = path.dirname(path.join(repoRoot, stagedFile));
+              const canonicalDocsBlock = buildCollectionDocsIndexBlock(colDir, repoRoot);
+              if (canonicalDocsBlock && canonicalDocsBlock.trim() === stagedDocsBlock.trim()) {
+                docsMatches = true;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (!docsMatches) {
+            return {
+              status: 1,
+              stdout: '',
+              stderr:
+                `pre-commit: refusing commit with modified agent-rig documentation index in ${stagedFile}.\n` +
+                'The block between <!-- AGENT-RIG:DOCS:START --> and <!-- AGENT-RIG:DOCS:END --> is managed by agent-rig.\n' +
+                "Run 'rig update' or 'rig check-docs --fix' to refresh it, or restore the block from HEAD.\n",
+            };
           }
         }
       }
@@ -4183,12 +4213,13 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
       for (const sha of mergeHeads) {
         const candidatePaths = verifyStampPaths(commonDir, sha, { homeDir });
         if (!candidatePaths.some((p) => existsSync(p))) {
+          const fallbackHint = candidatePaths[1] ? ` (or fallback ${candidatePaths[1]})` : '';
           return {
             status: 1,
             stdout: '',
             stderr:
               `pre-commit: refusing merge onto '${branch}' because incoming commit ${sha} has not been stamped by the Cold Verifier.\n` +
-              `Missing verification stamp: ${candidatePaths[0]} (or fallback ${candidatePaths[1]})\n` +
+              `Missing verification stamp: ${candidatePaths[0]}${fallbackHint}\n` +
               `Spawn the Cold Verifier subagent (agents/verifier.md) on the target worktree so it runs 'rig verify-stamp' after passing all checks before merging to '${branch}'.\n`,
           };
         }
@@ -4283,6 +4314,7 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
 }
 
 export function fallbackVerifyStampPath(commonDir, sha, { homeDir = homedir() } = {}) {
+  if (homeDir === false) return null;
   const absCommonDir = path.resolve(commonDir);
   let canonicalCommonDir = absCommonDir;
   try {
@@ -4306,10 +4338,9 @@ export function fallbackVerifyStampPath(commonDir, sha, { homeDir = homedir() } 
 }
 
 export function verifyStampPaths(commonDir, sha, { homeDir = homedir() } = {}) {
-  return [
-    path.join(commonDir, 'rig', 'verified', `${sha}.json`),
-    fallbackVerifyStampPath(commonDir, sha, { homeDir }),
-  ];
+  const primary = path.join(commonDir, 'rig', 'verified', `${sha}.json`);
+  const fallback = fallbackVerifyStampPath(commonDir, sha, { homeDir });
+  return fallback ? [primary, fallback] : [primary];
 }
 
 export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir = homedir(), rigRoot = RIG_ROOT } = {}) {
@@ -4391,7 +4422,7 @@ export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir
   } catch (err) {
     // Sandboxed subagents (e.g., Antigravity's bwrap/nsjail sandbox) mount .git read-only (EROFS)
     // while keeping ~/.cache writable; fall back to XDG cache so the Cold Verifier can stamp directly.
-    if (err && (err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM')) {
+    if (fallbackStampPath && err && (err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM')) {
       stampPath = fallbackStampPath;
       fallback = true;
       mkdirSync(path.dirname(fallbackStampPath), { recursive: true });
@@ -4406,6 +4437,47 @@ export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir
     fallback,
     ...stamp,
   };
+}
+
+export function parseCliArgs(argv, valueFlags = []) {
+  const flagsWithValues = new Set(valueFlags);
+  const positionals = [];
+  const options = new Map();
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (afterDoubleDash) {
+      positionals.push(token);
+      continue;
+    }
+    if (token === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (flagsWithValues.has(token)) {
+      const next = i + 1 < argv.length ? argv[++i] : undefined;
+      options.set(token, next);
+      continue;
+    }
+    if (token.startsWith('--')) {
+      const eqIdx = token.indexOf('=');
+      if (eqIdx !== -1) {
+        const flag = token.slice(0, eqIdx);
+        if (flagsWithValues.has(flag)) {
+          options.set(flag, token.slice(eqIdx + 1));
+          continue;
+        }
+      }
+      continue;
+    }
+    if (token.startsWith('-') && token !== '-') {
+      continue;
+    }
+    positionals.push(token);
+  }
+
+  return { positionals, options };
 }
 
 async function main() {
@@ -4540,16 +4612,16 @@ async function main() {
   }
 
   if (cmd === 'init') {
-    const pos = args.slice(1).find((a) => !a.startsWith('-')) ?? process.cwd();
+    const { positionals, options } = parseCliArgs(args.slice(1), ['--harness', '--home']);
+    const pos = positionals[0] ?? process.cwd();
     const selfContained = args.includes('--self-contained');
     const stealth = args.includes('--stealth');
     const worktrees = !args.includes('--no-worktrees');
     const ui = args.includes('--ui');
     const roadmap = args.includes('--roadmap');
-    const hIdx = args.findIndex((a) => a === '--harness' || a.startsWith('--harness='));
-    const harness = hIdx !== -1 ? (args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1]) : null;
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
+    const harness = options.get('--harness') || null;
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
     const res = initRepo(pos, { selfContained, worktrees, ui, roadmap, force, homeDir, harness, stealth });
     if (res.delegatedToAttach) {
       console.log(
@@ -4583,9 +4655,10 @@ async function main() {
   }
 
   if (cmd === 'attach') {
-    const pos = args.slice(1).find((a) => !a.startsWith('-')) ?? process.cwd();
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
+    const { positionals, options } = parseCliArgs(args.slice(1), ['--home']);
+    const pos = positionals[0] ?? process.cwd();
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
     const res = attachRepo(pos, { homeDir, force });
     console.log(`rig attach (${res.dir}): hooksConfigured=${res.hooksConfigured}, mainCheckout=${res.mainCheckoutHead.status}`);
     if (res.hookWarning) {
@@ -4597,9 +4670,10 @@ async function main() {
   }
 
   if (cmd === 'eject') {
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
-    const pos = args.slice(1).find((a, i) => !a.startsWith('-') && (homeIdx === -1 || i + 1 !== homeIdx + 1)) ?? process.cwd();
+    const { positionals, options } = parseCliArgs(args.slice(1), ['--home']);
+    const pos = positionals[0] ?? process.cwd();
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
     const res = ejectRepo(pos, { homeDir });
     console.log(`rig eject (${res.dir}): hooksUnset=${res.hooksUnset}, removedPaths=${res.removedPaths.length}, stateRemoved=${res.stateRemoved}`);
     return;
@@ -4608,7 +4682,8 @@ async function main() {
   if (cmd === 'hook') {
     const sub = args[1];
     if (sub === 'pre-commit') {
-      const pos = args.slice(2).find((a) => !a.startsWith('-')) ?? process.cwd();
+      const { positionals } = parseCliArgs(args.slice(2));
+      const pos = positionals[0] ?? process.cwd();
       const res = runPreCommitHook(pos);
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
@@ -4803,21 +4878,11 @@ async function main() {
 
   if (cmd === 'verify-stamp') {
     const json = args.includes('--json');
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
-    const hIdx = args.findIndex((a) => a === '--harness' || a.startsWith('--harness='));
-    const harness = hIdx !== -1 ? (args[hIdx].includes('=') ? args[hIdx].split('=')[1] : args[hIdx + 1]) : null;
-    let pos = process.cwd();
-    for (let i = 1; i < args.length; i++) {
-      if (args[i] === '--home' || args[i] === '--harness') {
-        i++;
-        continue;
-      }
-      if (!args[i].startsWith('-')) {
-        pos = args[i];
-        break;
-      }
-    }
+    const { positionals, options } = parseCliArgs(args.slice(1), ['--home', '--harness']);
+    const pos = positionals[0] ?? process.cwd();
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
+    const harness = options.get('--harness') || null;
     try {
       const res = verifyStamp(pos, { harness, homeDir });
       if (json) {
@@ -4833,7 +4898,8 @@ async function main() {
   }
 
   if (cmd === 'check-docs') {
-    const pos = args.slice(1).find((a) => !a.startsWith('-')) ?? process.cwd();
+    const { positionals } = parseCliArgs(args.slice(1));
+    const pos = positionals[0] ?? process.cwd();
     const fix = args.includes('--fix');
     const res = runCheckDocs(pos, { fix });
     if (res.stdout) process.stdout.write(res.stdout);
@@ -4842,7 +4908,8 @@ async function main() {
   }
 
   if (cmd === 'reflow-docs') {
-    const pos = args.slice(1).find((a) => !a.startsWith('-')) ?? process.cwd();
+    const { positionals } = parseCliArgs(args.slice(1));
+    const pos = positionals[0] ?? process.cwd();
     const check = args.includes('--check');
     const res = runReflowDocs(pos, { check });
     if (res.stdout) process.stdout.write(res.stdout);
@@ -4851,9 +4918,10 @@ async function main() {
   }
 
   if (cmd === 'status') {
-    const pos = args.slice(1).find((a) => !a.startsWith('-')) ?? process.cwd();
-    const homeIdx = args.indexOf('--home');
-    const homeDir = homeIdx !== -1 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : homedir();
+    const { positionals, options } = parseCliArgs(args.slice(1), ['--home']);
+    const pos = positionals[0] ?? process.cwd();
+    const rawHome = options.get('--home');
+    const homeDir = rawHome ? path.resolve(rawHome) : homedir();
     console.log(JSON.stringify(statusRepo(pos, { homeDir, rigRoot: RIG_ROOT }), null, 2));
     return;
   }

@@ -4,7 +4,19 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, chmodSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runPreCommitHook, verifyStamp, fallbackVerifyStampPath, initRepo, attachRepo, ejectRepo } from '../bin/rig.mjs';
+import {
+  runPreCommitHook,
+  verifyStamp,
+  fallbackVerifyStampPath,
+  verifyStampPaths,
+  initRepo,
+  attachRepo,
+  ejectRepo,
+  buildManagedAgentsBlock,
+  resolveProfile,
+  buildCollectionDocsIndexBlock,
+  updateDocManagedDocsBlock,
+} from '../bin/rig.mjs';
 
 const PRE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-commit');
 const PRE_MERGE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-merge-commit');
@@ -597,5 +609,169 @@ test('verifyStamp falls back to XDG cache when .git/rig is read-only and runPreC
     rmSync(fakeHome, { recursive: true, force: true });
     rmSync(emptyHome, { recursive: true, force: true });
     cleanup();
+  }
+});
+
+test('runPreCommitHook validates collection README index without staged AGENTS.md, blocks managed-block deletion, and forwards rigRoot/homeDir', () => {
+  const { root, wt, git, cleanup } = makeRiggedRepo();
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-precommit-home-'));
+  const customRigRoot = mkdtempSync(path.join(tmpdir(), 'rig-precommit-rigroot-'));
+  try {
+    // 1. Seed AGENTS.md (with managed block) and collection README (with AGENT-RIG:DOCS block)
+    const adrDir = path.join(wt, 'docs', 'adr');
+    mkdirSync(adrDir, { recursive: true });
+    writeFileSync(path.join(adrDir, '0001-init.md'), '# ADR 0001: Init\n\n## Status\n\nAccepted.\n');
+    const colBlock = buildCollectionDocsIndexBlock(adrDir, wt);
+    assert.ok(colBlock);
+    writeFileSync(
+      path.join(adrDir, 'README.md'),
+      updateDocManagedDocsBlock('# ADRs\n', colBlock),
+    );
+    const defaultProfile = resolveProfile('antigravity', { homeDir: fakeHome });
+    const managedBlock = buildManagedAgentsBlock(defaultProfile);
+    writeFileSync(path.join(wt, 'AGENTS.md'), `${managedBlock}\n\n# Project\n`);
+    git(wt, 'add', 'AGENTS.md', 'docs/adr/0001-init.md', 'docs/adr/README.md');
+    assert.equal(git(wt, 'commit', '--no-verify', '-m', 'docs: seed managed blocks').status, 0);
+
+    // 2. Tamper ONLY with collection README (AGENTS.md is NOT staged) -> must be refused
+    const colReadmePath = path.join(adrDir, 'README.md');
+    const origColReadme = readFileSync(colReadmePath, 'utf8');
+    const tamperedColReadme = origColReadme.replace(
+      '<!-- AGENT-RIG:DOCS:START -->',
+      '<!-- AGENT-RIG:DOCS:START -->\n- [tampered](tampered.md)',
+    );
+    writeFileSync(colReadmePath, tamperedColReadme);
+    git(wt, 'add', 'docs/adr/README.md');
+    const colReject = runPreCommitHook(wt, { homeDir: fakeHome });
+    assert.equal(colReject.status, 1);
+    assert.match(colReject.stderr, /modified agent-rig documentation index in docs\/adr\/README\.md/);
+    git(wt, 'reset', '--hard', 'HEAD');
+
+    // 3. Remove AGENT-RIG:START..END markers from AGENTS.md -> must be refused
+    writeFileSync(path.join(wt, 'AGENTS.md'), '# Project without managed block\n');
+    git(wt, 'add', 'AGENTS.md');
+    const removedBlockReject = runPreCommitHook(wt, { homeDir: fakeHome });
+    assert.equal(removedBlockReject.status, 1);
+    assert.match(removedBlockReject.stderr, /removed agent-rig managed block in AGENTS\.md/);
+    git(wt, 'reset', '--hard', 'HEAD');
+
+    // 4. Remove only AGENT-RIG:END marker -> must also be refused
+    const origAgents = readFileSync(path.join(wt, 'AGENTS.md'), 'utf8');
+    writeFileSync(path.join(wt, 'AGENTS.md'), origAgents.replace('<!-- AGENT-RIG:END -->', ''));
+    git(wt, 'add', 'AGENTS.md');
+    const brokenEndReject = runPreCommitHook(wt, { homeDir: fakeHome });
+    assert.equal(brokenEndReject.status, 1);
+    assert.match(brokenEndReject.stderr, /removed agent-rig managed block in AGENTS\.md/);
+    git(wt, 'reset', '--hard', 'HEAD');
+
+    // 5. Explicit rigRoot forwarding allows matching a canonical managed block from customRigRoot
+    mkdirSync(path.join(customRigRoot, 'rules'), { recursive: true });
+    mkdirSync(path.join(customRigRoot, 'templates'), { recursive: true });
+    writeFileSync(path.join(customRigRoot, 'rules/AGENTS.md'), '# Custom Rig Universal Rules\n');
+    copyFileSync(
+      path.resolve(import.meta.dirname, '../templates/profiles.json'),
+      path.join(customRigRoot, 'templates/profiles.json'),
+    );
+    const customBlock = buildManagedAgentsBlock(defaultProfile, { rigRoot: customRigRoot });
+    writeFileSync(path.join(wt, 'AGENTS.md'), `${customBlock}\n\n# Project\n`);
+    git(wt, 'add', 'AGENTS.md');
+    const wrongRootReject = runPreCommitHook(wt, { homeDir: fakeHome });
+    assert.equal(wrongRootReject.status, 1);
+    const customRootAccept = runPreCommitHook(wt, { homeDir: fakeHome, rigRoot: customRigRoot });
+    assert.equal(customRootAccept.status, 0, customRootAccept.stderr);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(customRigRoot, { recursive: true, force: true });
+    cleanup();
+  }
+});
+
+test('POSIX fallback hooks accept XDG cache stamps and homeDir: false disables fallback stamp path', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rig-posix-xdg-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-posix-xdg-home-'));
+  const fakeXdg = mkdtempSync(path.join(tmpdir(), 'rig-posix-xdg-cache-'));
+  const baseEnv = {
+    ...process.env,
+    PATH: '/usr/bin:/bin',
+    HOME: fakeHome,
+  };
+  delete baseEnv.XDG_CACHE_HOME;
+  const git = (cwd, env, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
+  try {
+    git(root, baseEnv, 'init', '-q', '-b', 'main');
+    git(root, baseEnv, 'config', 'user.email', 'test@example.com');
+    git(root, baseEnv, 'config', 'user.name', 'Test');
+
+    // Install ONLY the POSIX shell shims (no .rig/bin/rig.mjs)
+    mkdirSync(path.join(root, '.rig/hooks'), { recursive: true });
+    copyFileSync(PRE_COMMIT, path.join(root, '.rig/hooks/pre-commit'));
+    chmodSync(path.join(root, '.rig/hooks/pre-commit'), 0o755);
+    copyFileSync(PRE_MERGE_COMMIT, path.join(root, '.rig/hooks/pre-merge-commit'));
+    chmodSync(path.join(root, '.rig/hooks/pre-merge-commit'), 0o755);
+    git(root, baseEnv, 'config', 'core.hooksPath', '.rig/hooks');
+
+    writeFileSync(path.join(root, 'base.txt'), 'base');
+    git(root, baseEnv, 'add', 'base.txt');
+    assert.equal(git(root, baseEnv, 'commit', '-m', 'init').status, 0);
+
+    git(root, baseEnv, 'checkout', '-b', 'feature/xdg-1');
+    writeFileSync(path.join(root, 'feat1.txt'), 'one');
+    git(root, baseEnv, 'add', 'feat1.txt');
+    assert.equal(git(root, baseEnv, 'commit', '-m', 'feat 1').status, 0);
+    const sha1 = git(root, baseEnv, 'rev-parse', 'HEAD').stdout.trim();
+    const commonDir = git(root, baseEnv, 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.trim();
+
+    // 1. homeDir: false disables fallbackVerifyStampPath and verifyStamp throws on read-only .git/rig
+    assert.equal(fallbackVerifyStampPath(commonDir, sha1, { homeDir: false }), null);
+    assert.deepEqual(verifyStampPaths(commonDir, sha1, { homeDir: false }), [
+      path.join(commonDir, 'rig', 'verified', `${sha1}.json`),
+    ]);
+    const rigGitDir = path.join(root, '.git', 'rig');
+    mkdirSync(rigGitDir, { recursive: true });
+    chmodSync(rigGitDir, 0o555);
+    try {
+      assert.throws(() => verifyStamp(root, { homeDir: false }), /EACCES|EROFS|EPERM/);
+      // Write fallback stamp into $HOME/.cache (XDG_CACHE_HOME unset)
+      const homeStamp = verifyStamp(root, { homeDir: fakeHome });
+      assert.equal(homeStamp.fallback, true);
+      assert.ok(homeStamp.stampPath.startsWith(path.join(fakeHome, '.cache', 'agent-rig', 'verified')));
+    } finally {
+      chmodSync(rigGitDir, 0o755);
+    }
+
+    // 2. POSIX pre-merge-commit accepts $HOME/.cache fallback stamp
+    git(root, baseEnv, 'checkout', 'main');
+    const merge1 = git(root, baseEnv, 'merge', '--no-ff', '-m', 'merge xdg-1', 'feature/xdg-1');
+    assert.equal(merge1.status, 0, merge1.stderr);
+
+    // 3. POSIX pre-commit accepts $XDG_CACHE_HOME fallback stamp
+    git(root, baseEnv, 'checkout', '-b', 'feature/xdg-2');
+    writeFileSync(path.join(root, 'feat2.txt'), 'two');
+    git(root, baseEnv, 'add', 'feat2.txt');
+    assert.equal(git(root, baseEnv, 'commit', '-m', 'feat 2').status, 0);
+    const sha2 = git(root, baseEnv, 'rev-parse', 'HEAD').stdout.trim();
+    const xdgEnv = { ...baseEnv, XDG_CACHE_HOME: fakeXdg };
+    const xdgStampPath = fallbackVerifyStampPath(commonDir, sha2, { homeDir: fakeHome }).replace(
+      path.join(fakeHome, '.cache'),
+      fakeXdg,
+    );
+    mkdirSync(path.dirname(xdgStampPath), { recursive: true });
+    writeFileSync(xdgStampPath, JSON.stringify({ sha: sha2 }));
+
+    git(root, xdgEnv, 'checkout', 'main');
+    // Without XDG_CACHE_HOME, pre-commit rejects the merge
+    const noCommitRes = git(root, baseEnv, 'merge', '--no-commit', '--no-ff', 'feature/xdg-2');
+    assert.equal(noCommitRes.status, 0, noCommitRes.stderr);
+    const blocked = git(root, baseEnv, 'commit', '-m', 'merge xdg-2 blocked');
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /pre-commit: refusing merge onto main/);
+
+    // With XDG_CACHE_HOME set, POSIX pre-commit accepts the merge
+    const allowed = git(root, xdgEnv, 'commit', '-m', 'merge xdg-2 allowed');
+    assert.equal(allowed.status, 0, allowed.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(fakeXdg, { recursive: true, force: true });
   }
 });

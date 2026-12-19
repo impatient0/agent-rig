@@ -221,3 +221,108 @@ test('pure Markdown string helpers can be imported directly from scripts/check-d
   assert.match(block, /rules/);
 });
 
+test('check-doc-links skips YAML frontmatter and checks inFence and standalone lines before AGENT-RIG markers', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rig-frontmatter-fence-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'user.name', 'Test');
+    mkdirSync(path.join(dir, 'docs'), { recursive: true });
+    writeFileSync(path.join(dir, 'README.md'), '# App\n');
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      '# Agents\n\nSee [Guide](docs/guide.md) and [Fence](docs/fence.md) and [Inline](docs/inline.md).\n', // check-doc-links:ignore
+    );
+    // Frontmatter contains fake heading, bare doc path, and AGENT-RIG:START marker
+    writeFileSync(
+      path.join(dir, 'docs', 'guide.md'),
+      '---\n' +
+        'description: True story mentioning `docs/fake.md`.\n' +
+        '# fake-heading\n' +
+        '<!-- AGENT-RIG:START -->\n' +
+        '---\n\n' +
+        '# Guide\n\n' +
+        'See [missing](docs/missing-after-fm.md) and [bad anchor](#fake-heading).\n', // check-doc-links:ignore
+    );
+    // Fenced code block contains AGENT-RIG:START and AGENT-RIG:DOCS:START markers
+    writeFileSync(
+      path.join(dir, 'docs', 'fence.md'),
+      '# Fence\n\n' +
+        '```markdown\n' +
+        '<!-- AGENT-RIG:START -->\n' +
+        '<!-- AGENT-RIG:DOCS:START -->\n' +
+        '```\n\n' +
+        'See [missing](docs/missing-after-fence.md).\n',
+    );
+    // Inline backticked marker must not suppress checks on the rest of the file
+    writeFileSync(
+      path.join(dir, 'docs', 'inline.md'),
+      '# Inline\n\n' +
+        'Marker `<!-- AGENT-RIG:START -->` appears inline here.\n\n' +
+        'See [missing](docs/missing-after-inline.md).\n',
+    );
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'initial');
+
+    const res = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.notEqual(res.status, 0);
+    assert.doesNotMatch(res.stderr, /docs\/fake\.md/);
+    assert.match(res.stderr, /missing-after-fm\.md/);
+    assert.match(res.stderr, /#fake-heading not found/);
+    assert.match(res.stderr, /missing-after-fence\.md/);
+    assert.match(res.stderr, /missing-after-inline\.md/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('check-doc-links validates templates/ without orphan failures and treats agents/ doc paths like docs/', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rig-templates-agents-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'user.name', 'Test');
+    mkdirSync(path.join(dir, 'templates', 'docs'), { recursive: true });
+    mkdirSync(path.join(dir, 'agents'), { recursive: true });
+    mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+
+    writeFileSync(path.join(dir, 'README.md'), '# App\n');
+    writeFileSync(path.join(dir, 'agents', 'worker.md'), '# Worker\n');
+    writeFileSync(path.join(dir, 'templates', 'docs', 'roadmap.md'), '# Roadmap\n');
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      '# Agents\n\nSee [`agents/worker.md`](agents/worker.md).\n',
+    );
+    writeFileSync(path.join(dir, 'scripts', 'ok.mjs'), '// Ref: agents/worker.md\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'initial valid');
+
+    // Unlinked starter template under templates/ passes cleanly without orphan error
+    const ok = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.equal(ok.status, 0, `${ok.stdout}${ok.stderr}`);
+
+    // Broken link in templates/, bare backticked agents/ doc path, and broken comment ref all fail
+    writeFileSync(
+      path.join(dir, 'templates', 'docs', 'roadmap.md'),
+      '# Roadmap\n\nSee [missing](missing-template.md).\n',
+    );
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      '# Agents\n\nSee [`agents/worker.md`](agents/worker.md) and `agents/worker.md`.\n',
+    );
+    writeFileSync(path.join(dir, 'scripts', 'ok.mjs'), '// Ref: agents/missing.md\n'); // check-doc-links:ignore
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'introduce template and agent errors');
+
+    const fail = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.notEqual(fail.status, 0);
+    assert.match(fail.stderr, /templates\/docs\/roadmap\.md.*broken link.*missing-template\.md/);
+    assert.match(fail.stderr, /AGENTS\.md.*`agents\/worker\.md`.*bare backticked doc path/);
+    assert.match(fail.stderr, /scripts\/ok\.mjs:1.*comment cites missing doc \(agents\/missing\.md\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

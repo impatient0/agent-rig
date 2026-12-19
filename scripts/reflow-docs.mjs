@@ -154,11 +154,20 @@ export function reflowBlock(lines) {
   return sentences.map((s, idx) => (idx === 0 ? prefix1 : prefixN) + s);
 }
 
+function findFrontmatterEndLine(lines) {
+  if (lines.length < 2) return -1;
+  if (lines[0].replace(/^\uFEFF/, '').replace(/\r$/, '') !== '---') return -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].replace(/\r$/, '') === '---') return i;
+  }
+  return -1;
+}
+
 export function reflowMarkdown(src) {
   const lines = src.split('\n');
   const out = [];
+  const frontmatterEnd = findFrontmatterEndLine(lines);
   let inFence = false;
-  let inFrontmatter = false;
   let inDocsBlock = false;
   let buf = [];
   let bufKind = null;
@@ -173,32 +182,12 @@ export function reflowMarkdown(src) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    if (line.includes('<!-- AGENT-RIG:DOCS:START -->')) {
-      inDocsBlock = true;
-      flush();
+    if (i <= frontmatterEnd) {
       out.push(line);
-      continue;
-    }
-    if (inDocsBlock) {
-      out.push(line);
-      if (line.includes('<!-- AGENT-RIG:DOCS:END -->')) {
-        inDocsBlock = false;
-      }
       continue;
     }
 
-    if (i === 0 && line.trim() === '---') {
-      inFrontmatter = true;
-      out.push(line);
-      continue;
-    }
-    if (inFrontmatter) {
-      out.push(line);
-      if (line.trim() === '---') inFrontmatter = false;
-      continue;
-    }
-
-    if (/^\s*```/.test(line)) {
+    if (!inDocsBlock && /^\s*```/.test(line)) {
       flush();
       inFence = !inFence;
       out.push(line);
@@ -206,6 +195,21 @@ export function reflowMarkdown(src) {
     }
     if (inFence) {
       out.push(line);
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed === '<!-- AGENT-RIG:DOCS:START -->') {
+      inDocsBlock = true;
+      flush();
+      out.push(line);
+      continue;
+    }
+    if (inDocsBlock) {
+      out.push(line);
+      if (trimmed === '<!-- AGENT-RIG:DOCS:END -->') {
+        inDocsBlock = false;
+      }
       continue;
     }
 

@@ -309,21 +309,30 @@ Governed by [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](doc
 
 Because any allowed build target or language runtime can read files or print variables without matching static command heuristics, sensitive repositories must rely on real OS and cryptographic boundaries rather than hook scripts:
 
-- **OS mount & network sandboxes:** Run agents inside `bwrap`, devcontainers, or VMs with `~/.config/sops/age`, `~/.ssh`, `~/.aws`, and `~/.kube` excluded from the agent filesystem namespace.
-- **SOPS asymmetric authoring:** Configure `.sops.yaml` with only public `age1...` recipients and keep `AGE-SECRET-KEY` out of the agent environment so agents can encrypt fixtures or inspect key names without holding decryption keys.
-- **Hardware or socket-confirmed keys:** Require explicit per-use human confirmation (`ssh-add -c`, `AddKeysToAgent confirm`, or YubiKey touch) on any host keys that remain reachable.
-- **GitOps CI deployment:** Delegate live `terraform apply`, `kubectl apply`, and secret decryption to locked-down CI runners triggered by reviewed Pull Requests rather than local agent shells.
+- **OS mount & network sandboxes:**
+  Run agents inside `bwrap`, devcontainers, or VMs with `~/.config/sops/age`, `~/.ssh`, `~/.aws`, and `~/.kube` excluded from the agent filesystem namespace.
+- **SOPS asymmetric authoring:**
+  Configure `.sops.yaml` with only public `age1...` recipients and keep `AGE-SECRET-KEY` out of the agent environment so agents can encrypt fixtures or inspect key names without holding decryption keys.
+- **Hardware or socket-confirmed keys:**
+  Require explicit per-use human confirmation (`ssh-add -c`, `AddKeysToAgent confirm`, or YubiKey touch) on any host keys that remain reachable.
+- **GitOps CI deployment:**
+  Delegate live `terraform apply`, `kubectl apply`, and secret decryption to locked-down CI runners triggered by reviewed Pull Requests rather than local agent shells.
 
 ### 2. Pure `.gitignore`-Style `.rig/deny` Policy
 
 `rig init` and `rig update --repo` seed `.rig/deny` (only when `.rig/deny` does not yet exist) with `@defaults`, inheriting built-in path and directory globs from `templates/deny.default` without duplicating boilerplate into every repository.
 Rules are evaluated top-to-bottom where the **last matching rule wins** (`.gitignore` semantics):
 
-- **Inherit defaults:** Include `@defaults` at the top of `.rig/deny` (or omit `.rig/deny` entirely) to inherit built-in host credential and repository secret globs.
-- **Add custom sensitive globs:** Append path or directory globs such as `wg/*.conf`, `secrets/**`, `clusters/**/kubeconfig*`, or `~/...` paths below `@defaults`.
-- **Exempt safe paths:** Add `!` negations after `@defaults` (such as `!tests/fixtures/**` or `!secrets/**/*.sops.yaml`) to permit non-sensitive fixtures or encrypted containers.
-- **Blank-slate mode:** Delete `@defaults` from `.rig/deny` to start from an empty rule set and opt in only to explicit paths.
-- **Untracked personal overrides (`.rig/deny.local`):** Place machine-local overrides in `.rig/deny.local` (automatically ignored by `rig init` `.gitignore` normalization and evaluated after `.rig/deny`).
+- **Inherit defaults:**
+  Include `@defaults` at the top of `.rig/deny` (or omit `.rig/deny` entirely) to inherit built-in host credential and repository secret globs.
+- **Add custom sensitive globs:**
+  Append path or directory globs such as `wg/*.conf`, `secrets/**`, `clusters/**/kubeconfig*`, or `~/...` paths below `@defaults`.
+- **Exempt safe paths:**
+  Add `!` negations after `@defaults` (such as `!tests/fixtures/**` or `!secrets/**/*.sops.yaml`) to permit non-sensitive fixtures or encrypted containers.
+- **Blank-slate mode:**
+  Delete `@defaults` from `.rig/deny` to start from an empty rule set and opt in only to explicit paths.
+- **Untracked personal overrides (`.rig/deny.local`):**
+  Place machine-local overrides in `.rig/deny.local` (automatically ignored by `rig init` `.gitignore` normalization and evaluated after `.rig/deny`).
 
 ```gitignore
 @defaults
@@ -338,14 +347,17 @@ clusters/**/kubeconfig*
 !secrets/**/*.sops.yaml
 ```
 
-- **Linked worktrees & `--stealth` mode:** `hooks/lib/deny-policy.mjs` resolves `<repoRoot>/.rig/deny` via `resolveGitRoots`, so an untracked `.rig/deny` in a `--stealth` repository applies uniformly across linked `.worktrees/*`, layered with worktree-local rules and `.rig/deny.local`.
-- **Configuration file protection:** Humans can freely edit or delete any rule (including `@defaults`) in `.rig/deny` or `.rig/deny.local` in their editor or terminal, whereas `hooks/guard-main-checkout-edits.mjs` refuses agent file-edit tool calls (`edit_file`/`write_file`/`Edit`/`Write`) targeting `.rig/deny` or `.rig/deny.local` just like managed `AGENTS.md` blocks.
+- **Linked worktrees & `--stealth` mode:**
+  `hooks/lib/deny-policy.mjs` resolves `<repoRoot>/.rig/deny` via `resolveGitRoots`, so an untracked `.rig/deny` in a `--stealth` repository applies uniformly across linked `.worktrees/*`, layered with worktree-local rules and `.rig/deny.local`.
+- **Configuration file protection:**
+  Humans can freely edit or delete any rule (including `@defaults`) in `.rig/deny` or `.rig/deny.local` in their editor or terminal, whereas `hooks/guard-main-checkout-edits.mjs` refuses agent file-edit tool calls (`edit_file`/`write_file`/`Edit`/`Write`) targeting `.rig/deny` or `.rig/deny.local` just like managed `AGENTS.md` blocks.
 
 ### 3. Secret-Exposure Bump-Stop (`hooks/guard-secret-exposure.mjs`)
 
 Under [`docs/adr/0004-strict-unrigged-repository-isolation.md`](docs/adr/0004-strict-unrigged-repository-isolation.md), `hooks/guard-secret-exposure.mjs` (~235 lines) activates whenever `cwd` or the target path resides in a rigged repository, leaving unrigged repositories untouched while catching accidental transcript leaks:
 
-- **File-read & search tools (`read_file`/`view_file`/`view_file_outline`/`view_code_item`/`Read`, `grep_search`/`Grep`):** Refuses (`deny`) reads of `.rig/deny`-matched paths—including `$HOME` credential stores in `templates/deny.default` (`~/.ssh/id_*`, `~/.gnupg/**`, `~/.aws/credentials`, `~/.config/sops/age/**`, `~/.kube/config`, `~/.config/rclone/rclone.conf`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`) and repo secret globs (`.env`, `.env.*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.agekey`, `*.tfstate`, `*.tfstate.*`, `*vault_pass*`)—and refuses searches targeting denied paths or secret-matching `glob`/`Includes` filters, while permitting directory-level searches on repository roots.
+- **File-read & search tools (`read_file`/`view_file`/`view_file_outline`/`view_code_item`/`Read`, `grep_search`/`Grep`):**
+  Refuses (`deny`) reads of `.rig/deny`-matched paths—including `$HOME` credential stores in `templates/deny.default` (`~/.ssh/id_*`, `~/.gnupg/**`, `~/.aws/credentials`, `~/.config/sops/age/**`, `~/.kube/config`, `~/.config/rclone/rclone.conf`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`) and repo secret globs (`.env`, `.env.*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.agekey`, `*.tfstate`, `*.tfstate.*`, `*vault_pass*`)—and refuses searches targeting denied paths or secret-matching `glob`/`Includes` filters, while permitting directory-level searches on repository roots.
 - **Three high-frequency shell slips (`run_command`, `Bash`):**
   1. Direct file-printing commands (`cat`, `head`, `tail`, `less`, `more`, `bat`) passed a `.rig/deny`-matched file path.
   2. Bare `sops -d`, `sops --decrypt`, or `sops decrypt` writing directly to terminal stdout (not piped with `|` and not redirected with `>`), remediating to `sops exec-env` or `sops exec-file` in [`skills/secure-credential-handoff/SKILL.md`](skills/secure-credential-handoff/SKILL.md) (or `>/dev/null` for decryption checks).
@@ -355,10 +367,14 @@ Under [`docs/adr/0004-strict-unrigged-repository-isolation.md`](docs/adr/0004-st
 
 Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# agent-rig: allow`), remote `docker` (`DOCKER_HOST`, `-H`, `--host`, `--context`), `crontab`, `git push` to `main`/`master` or `--force`, mutating `gh` commands, and `rig allow` mutations, `hooks/guard-remote-mutation.mjs` includes a compact offline-flag IaC check inside rigged repositories (resolving `terraform`/`tofu`/`terragrunt` `-chdir`):
 
-- **Ansible (`ansible`, `ansible-playbook`):** Prompts (`ask`) unless purely local flags (`--help`, `-h`, `--version`, `--syntax-check`, `--list-tasks`, `--list-tags`, `--list-hosts`) are passed.
-- **Terraform, OpenTofu & Terragrunt (`terraform`, `tofu`, `terragrunt`):** Prompts (`ask`) unless offline flags or subcommands (`--help`, `-h`, `-help`, `--version`, `-version`, `-v`, `version`, `validate`, `fmt`, `hclfmt`, `providers`, `init -backend=false`, `terragrunt hcl fmt|validate`) are passed.
-- **Kubernetes & Helm (`kubectl`, `helm`):** Prompts (`ask`) unless client-only or offline flags/subcommands (`--help`, `-h`, `kubectl help`, `--dry-run=client`, `kubectl version --client`, `kubectl config current-context|get-contexts|get-clusters|view`, `helm --dry-run`, `helm help|lint|template|show|inspect|search|version|env|verify|create|package`) are passed.
-- **rclone (`rclone`):** Detects remote specs (`<remote>:` or `:backend:`, excluding Windows drive letters and local paths with `/` before `:`) and prompts (`ask`) unless local-only arguments or offline subcommands (`--help`, `-h`, `--version`, `-V`, `help`, `version`, `listremotes`, `obscure`) are passed.
+- **Ansible (`ansible`, `ansible-playbook`):**
+  Prompts (`ask`) unless purely local flags (`--help`, `-h`, `--version`, `--syntax-check`, `--list-tasks`, `--list-tags`, `--list-hosts`) are passed.
+- **Terraform, OpenTofu & Terragrunt (`terraform`, `tofu`, `terragrunt`):**
+  Prompts (`ask`) unless offline flags or subcommands (`--help`, `-h`, `-help`, `--version`, `-version`, `-v`, `version`, `validate`, `fmt`, `hclfmt`, `providers`, `init -backend=false`, `terragrunt hcl fmt|validate`) are passed.
+- **Kubernetes & Helm (`kubectl`, `helm`):**
+  Prompts (`ask`) unless client-only or offline flags/subcommands (`--help`, `-h`, `kubectl help`, `--dry-run=client`, `kubectl version --client`, `kubectl config current-context|get-contexts|get-clusters|view`, `helm --dry-run`, `helm help|lint|template|show|inspect|search|version|env|verify|create|package`) are passed.
+- **rclone (`rclone`):**
+  Detects remote specs (`<remote>:` or `:backend:`, excluding Windows drive letters and local paths with `/` before `:`) and prompts (`ask`) unless local-only arguments or offline subcommands (`--help`, `-h`, `--version`, `-V`, `help`, `version`, `listremotes`, `obscure`) are passed.
 
 ---
 

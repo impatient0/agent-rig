@@ -23,6 +23,7 @@ import {
 const PRE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-commit');
 const PRE_MERGE_COMMIT = path.resolve(import.meta.dirname, '../.rig/hooks/pre-merge-commit');
 const RIG_BIN = path.resolve(import.meta.dirname, '../bin/rig.mjs');
+const HOOK_IO = path.resolve(import.meta.dirname, '../hooks/lib/hook-io.mjs');
 const CHECK_DOC_LINKS = path.resolve(import.meta.dirname, '../scripts/check-doc-links.mjs');
 const REFLOW_DOCS = path.resolve(import.meta.dirname, '../scripts/reflow-docs.mjs');
 
@@ -51,6 +52,9 @@ function makeRiggedRepo() {
   mkdirSync(path.join(root, '.rig/bin'), { recursive: true });
   copyFileSync(RIG_BIN, path.join(root, '.rig/bin/rig.mjs'));
   chmodSync(path.join(root, '.rig/bin/rig.mjs'), 0o755);
+
+  mkdirSync(path.join(root, '.rig/hooks/lib'), { recursive: true });
+  copyFileSync(HOOK_IO, path.join(root, '.rig/hooks/lib/hook-io.mjs'));
 
   mkdirSync(path.join(root, '.rig/scripts'), { recursive: true });
   copyFileSync(CHECK_DOC_LINKS, path.join(root, '.rig/scripts/check-doc-links.mjs'));
@@ -169,6 +173,9 @@ test('pre-commit allows initial commit on an unborn repository', () => {
     copyFileSync(RIG_BIN, path.join(unbornDir, '.rig/bin/rig.mjs'));
     chmodSync(path.join(unbornDir, '.rig/bin/rig.mjs'), 0o755);
 
+    mkdirSync(path.join(unbornDir, '.rig/hooks/lib'), { recursive: true });
+    copyFileSync(HOOK_IO, path.join(unbornDir, '.rig/hooks/lib/hook-io.mjs'));
+
     mkdirSync(path.join(unbornDir, '.rig/scripts'), { recursive: true });
     copyFileSync(CHECK_DOC_LINKS, path.join(unbornDir, '.rig/scripts/check-doc-links.mjs'));
     copyFileSync(REFLOW_DOCS, path.join(unbornDir, '.rig/scripts/reflow-docs.mjs'));
@@ -249,6 +256,9 @@ test('pre-commit shim invokes vendored .rig/bin/rig.mjs when rig is not in PATH'
     mkdirSync(path.join(root, '.rig/bin'), { recursive: true });
     copyFileSync(RIG_BIN, path.join(root, '.rig/bin/rig.mjs'));
     chmodSync(path.join(root, '.rig/bin/rig.mjs'), 0o755);
+
+    mkdirSync(path.join(root, '.rig/hooks/lib'), { recursive: true });
+    copyFileSync(HOOK_IO, path.join(root, '.rig/hooks/lib/hook-io.mjs'));
 
     mkdirSync(path.join(root, '.rig/scripts'), { recursive: true });
     copyFileSync(CHECK_DOC_LINKS, path.join(root, '.rig/scripts/check-doc-links.mjs'));

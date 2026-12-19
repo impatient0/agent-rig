@@ -1960,6 +1960,7 @@ test('multi-environment self-contained repository lifecycle across all 4 harness
       for (const f of VENDORED_RIG_FILES) {
         assert.ok(existsSync(path.join(repo, f.dest)), `expected ${f.dest} to exist in self-contained repo for ${h.id}`);
       }
+      assert.equal(existsSync(path.join(repo, '.rig/hooks/hook-io.mjs')), false);
       assert.ok(existsSync(path.join(repo, '.rig/hooks/pre-commit')));
 
       // Verify harness dotDir layout

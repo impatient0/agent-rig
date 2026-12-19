@@ -61,59 +61,13 @@ import {
   extractManagedDocsBlock,
   mergeManagedAgentsFile,
 } from '../scripts/check-doc-links.mjs';
-export function isRigHooksPath(repoRoot, hooksPath) {
-  if (!repoRoot || !hooksPath || typeof hooksPath !== 'string') return false;
-  const trimmed = hooksPath.trim();
-  if (!trimmed) return false;
-  const normalized = trimmed.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-  if (
-    normalized === '.rig/hooks' ||
-    normalized.endsWith('/.rig/hooks') ||
-    normalized === 'scripts/git-hooks' ||
-    normalized.endsWith('/scripts/git-hooks')
-  ) {
-    return true;
-  }
-  return (
-    path.resolve(repoRoot, trimmed) === path.resolve(repoRoot, '.rig/hooks') ||
-    path.resolve(repoRoot, trimmed) === path.resolve(repoRoot, 'scripts/git-hooks')
-  );
-}
-
-export function isWorktreeRiggedRepo(repoRoot) {
-  if (!repoRoot || typeof repoRoot !== 'string') return false;
-  if (
-    existsSync(path.join(repoRoot, '.rig/hooks/pre-commit')) ||
-    existsSync(path.join(repoRoot, 'scripts/git-hooks/pre-commit'))
-  ) {
-    return true;
-  }
-  try {
-    const res = spawnSync('git', ['-C', repoRoot, 'config', '--get', 'core.hooksPath'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    if (res.status === 0 && typeof res.stdout === 'string') {
-      if (isRigHooksPath(repoRoot, res.stdout)) return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
-export function isRiggedRepo(repoRoot) {
-  if (!repoRoot || typeof repoRoot !== 'string') return false;
-  if (isWorktreeRiggedRepo(repoRoot)) return true;
-  if (
-    existsSync(path.join(repoRoot, '.rig/hooks/guard-remote-mutation.mjs')) ||
-    existsSync(path.join(repoRoot, '.rig/hooks/guard-secret-exposure.mjs')) ||
-    existsSync(path.join(repoRoot, '.rig/bin/rig.mjs'))
-  ) {
-    return true;
-  }
-  return false;
-}
+// Canonical repository-state and git-root helpers (docs/adr/0004-strict-unrigged-repository-isolation.md Decision 2).
+import {
+  isRigHooksPath,
+  isWorktreeRiggedRepo,
+  isRiggedRepo,
+  resolveGitRoots,
+} from '../hooks/lib/hook-io.mjs';
 
 export {
   MANAGED_AGENTS_START,
@@ -274,17 +228,10 @@ export function configFilePath(homeDir = homedir(), rigRoot = RIG_ROOT) {
 export function migrateLegacyLocalConfig(rigRoot = RIG_ROOT, homeDir = homedir()) {
   if (!rigRoot || !homeDir) return false;
   const legacyPaths = [path.join(rigRoot, '.rig.local.json')];
-  try {
-    const res = spawnSync('git', ['-C', rigRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      encoding: 'utf8',
-    });
-    if (res.status === 0 && res.stdout.trim()) {
-      const mainCheckout = path.dirname(res.stdout.trim());
-      const mainCfg = path.join(mainCheckout, '.rig.local.json');
-      if (!legacyPaths.includes(mainCfg)) legacyPaths.push(mainCfg);
-    }
-  } catch {
-    // ignore
+  const roots = resolveGitRoots(rigRoot);
+  if (roots?.repoRoot) {
+    const mainCfg = path.join(roots.repoRoot, '.rig.local.json');
+    if (!legacyPaths.includes(mainCfg)) legacyPaths.push(mainCfg);
   }
 
   const existingLegacy = legacyPaths.find((p) => existsSync(p));
@@ -1753,25 +1700,40 @@ function seedDenyPolicyIfMissing(dir, { copied = [], skipped = [] } = {}) {
 }
 
 export const VENDORED_RIG_FILES = [
-  { src: 'bin/rig.mjs', dest: '.rig/bin/rig.mjs' },
+  { src: 'bin/rig.mjs', dest: '.rig/bin/rig.mjs', executable: true },
   { src: 'rules/AGENTS.md', dest: '.rig/rules/AGENTS.md' },
   { src: 'rules/ui-change-gate.md', dest: '.rig/rules/ui-change-gate.md' },
   { src: 'rules/contract-change-gate.md', dest: '.rig/rules/contract-change-gate.md' },
   { src: 'templates/profiles.json', dest: '.rig/templates/profiles.json' },
   { src: 'templates/deny.default', dest: '.rig/templates/deny.default' },
-  { src: 'scripts/check-doc-links.mjs', dest: '.rig/scripts/check-doc-links.mjs' },
-  { src: 'scripts/reflow-docs.mjs', dest: '.rig/scripts/reflow-docs.mjs' },
+  { src: 'scripts/check-doc-links.mjs', dest: '.rig/scripts/check-doc-links.mjs', executable: true },
+  { src: 'scripts/reflow-docs.mjs', dest: '.rig/scripts/reflow-docs.mjs', executable: true },
   { src: 'hooks/lib/hook-io.mjs', dest: '.rig/hooks/lib/hook-io.mjs' },
-  { src: 'hooks/lib/hook-io.mjs', dest: '.rig/hooks/hook-io.mjs' },
   { src: 'hooks/lib/remote-allowlist.mjs', dest: '.rig/hooks/lib/remote-allowlist.mjs' },
   { src: 'hooks/lib/shell-parser.mjs', dest: '.rig/hooks/lib/shell-parser.mjs' },
   { src: 'hooks/lib/deny-policy.mjs', dest: '.rig/hooks/lib/deny-policy.mjs' },
-  { src: 'hooks/guard-remote-mutation.mjs', dest: '.rig/hooks/guard-remote-mutation.mjs' },
-  { src: 'hooks/guard-main-checkout-edits.mjs', dest: '.rig/hooks/guard-main-checkout-edits.mjs' },
-  { src: 'hooks/guard-symlinked-node-modules.mjs', dest: '.rig/hooks/guard-symlinked-node-modules.mjs' },
-  { src: 'hooks/guard-secret-exposure.mjs', dest: '.rig/hooks/guard-secret-exposure.mjs' },
-  { src: '.rig/hooks/pre-merge-commit', dest: '.rig/hooks/pre-merge-commit' },
+  { src: 'hooks/guard-remote-mutation.mjs', dest: '.rig/hooks/guard-remote-mutation.mjs', executable: true },
+  { src: 'hooks/guard-main-checkout-edits.mjs', dest: '.rig/hooks/guard-main-checkout-edits.mjs', executable: true },
+  { src: 'hooks/guard-symlinked-node-modules.mjs', dest: '.rig/hooks/guard-symlinked-node-modules.mjs', executable: true },
+  { src: 'hooks/guard-secret-exposure.mjs', dest: '.rig/hooks/guard-secret-exposure.mjs', executable: true },
+  { src: '.rig/hooks/pre-merge-commit', dest: '.rig/hooks/pre-merge-commit', executable: true },
 ];
+
+function copyVendoredRigFiles(dir, { rigRoot, includeWorktreeOnly, force, copied, skipped }) {
+  for (const f of VENDORED_RIG_FILES) {
+    if (!includeWorktreeOnly && WORKTREE_ONLY_RIG_FILES.has(f.dest)) continue;
+    // `.rig/hooks/pre-merge-commit` is synced alongside `.rig/hooks/pre-commit` in the worktree-hook block.
+    if (f.dest === '.rig/hooks/pre-merge-commit') continue;
+    const srcPath = path.join(rigRoot, f.src);
+    if (!existsSync(srcPath)) continue;
+    copyFileSafe(srcPath, path.join(dir, f.dest), {
+      force,
+      copied,
+      skipped,
+      executable: Boolean(f.executable),
+    });
+  }
+}
 
 function hasRigVendoredSkills(skillsDir, rigRoot = RIG_ROOT) {
   if (!existsSync(skillsDir)) return false;
@@ -2009,6 +1971,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
     if (existsSync(path.join(dir, '.rig/bin/rig.mjs')) || existsSync(path.join(dir, '.rig'))) {
       for (const f of VENDORED_RIG_FILES) {
         if (!isWorktreeRepo && WORKTREE_ONLY_RIG_FILES.has(f.dest)) continue;
+        if (shouldWriteRigHook && f.dest === '.rig/hooks/pre-merge-commit') continue;
         const destPath = path.join(dir, f.dest);
         const srcPath = path.join(rigRoot, f.src);
         if (checkFilePending(srcPath, destPath)) {
@@ -2358,100 +2321,19 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
 
   if (isSelfContained) {
     if (existsSync(path.join(dir, '.rig/bin/rig.mjs')) || existsSync(path.join(dir, '.rig'))) {
-      copyFileSafe(path.join(rigRoot, 'bin/rig.mjs'), path.join(dir, '.rig/bin/rig.mjs'), {
-        force: true,
-        copied,
-        skipped,
-        executable: true,
-      });
-      copyFileSafe(path.join(rigRoot, 'rules/AGENTS.md'), path.join(dir, '.rig/rules/AGENTS.md'), {
+      copyVendoredRigFiles(dir, {
+        rigRoot,
+        includeWorktreeOnly: isWorktreeRepo,
         force: true,
         copied,
         skipped,
       });
-      for (const gateRule of ['ui-change-gate.md', 'contract-change-gate.md']) {
-        const gateRuleSrc = path.join(rigRoot, 'rules', gateRule);
-        if (existsSync(gateRuleSrc)) {
-          copyFileSafe(gateRuleSrc, path.join(dir, '.rig/rules', gateRule), {
-            force: true,
-            copied,
-            skipped,
-          });
-        }
-      }
-      if (existsSync(path.join(rigRoot, 'templates/profiles.json'))) {
-        copyFileSafe(path.join(rigRoot, 'templates/profiles.json'), path.join(dir, '.rig/templates/profiles.json'), {
-          force: true,
-          copied,
-          skipped,
-        });
-      }
-      if (existsSync(path.join(rigRoot, 'templates/deny.default'))) {
-        copyFileSafe(path.join(rigRoot, 'templates/deny.default'), path.join(dir, '.rig/templates/deny.default'), {
-          force: true,
-          copied,
-          skipped,
-        });
-      }
       for (const legacyTpl of ['models.json', 'rig-config.default.json']) {
         const legacyDest = path.join(dir, '.rig/templates', legacyTpl);
         if (existsSync(legacyDest)) {
           rmSync(legacyDest, { force: true });
           removed.push(legacyDest);
         }
-      }
-      copyFileSafe(path.join(rigRoot, 'scripts/check-doc-links.mjs'), path.join(dir, '.rig/scripts/check-doc-links.mjs'), {
-        force: true,
-        copied,
-        skipped,
-        executable: true,
-      });
-      copyFileSafe(path.join(rigRoot, 'scripts/reflow-docs.mjs'), path.join(dir, '.rig/scripts/reflow-docs.mjs'), {
-        force: true,
-        copied,
-        skipped,
-        executable: true,
-      });
-      copyFileSafe(path.join(rigRoot, 'hooks/lib/hook-io.mjs'), path.join(dir, '.rig/hooks/lib/hook-io.mjs'), {
-        force: true,
-        copied,
-        skipped,
-      });
-      copyFileSafe(path.join(rigRoot, 'hooks/lib/hook-io.mjs'), path.join(dir, '.rig/hooks/hook-io.mjs'), {
-        force: true,
-        copied,
-        skipped,
-      });
-      copyFileSafe(path.join(rigRoot, 'hooks/lib/remote-allowlist.mjs'), path.join(dir, '.rig/hooks/lib/remote-allowlist.mjs'), {
-        force: true,
-        copied,
-        skipped,
-      });
-      copyFileSafe(path.join(rigRoot, 'hooks/lib/shell-parser.mjs'), path.join(dir, '.rig/hooks/lib/shell-parser.mjs'), {
-        force: true,
-        copied,
-        skipped,
-      });
-      copyFileSafe(path.join(rigRoot, 'hooks/lib/deny-policy.mjs'), path.join(dir, '.rig/hooks/lib/deny-policy.mjs'), {
-        force: true,
-        copied,
-        skipped,
-      });
-      const rigHookFiles = isWorktreeRepo
-        ? [
-            'guard-remote-mutation.mjs',
-            'guard-main-checkout-edits.mjs',
-            'guard-symlinked-node-modules.mjs',
-            'guard-secret-exposure.mjs',
-          ]
-        : ['guard-remote-mutation.mjs', 'guard-secret-exposure.mjs'];
-      for (const hf of rigHookFiles) {
-        copyFileSafe(path.join(rigRoot, 'hooks', hf), path.join(dir, '.rig/hooks', hf), {
-          force: true,
-          copied,
-          skipped,
-          executable: true,
-        });
       }
     }
 
@@ -3012,18 +2894,20 @@ function gitOut(dir, args) {
 // Where `dir` sits in git: whether it is a repository at all, whether it is a linked worktree,
 // whether it has commits, and the path of the main checkout.
 export function worktreeInfo(dir) {
-  if (!existsSync(dir) || gitOut(dir, ['rev-parse', '--is-inside-work-tree']) !== 'true') {
+  if (!existsSync(dir)) {
     return { isRepo: false, isLinked: false, hasCommits: false, mainCheckout: null };
   }
-  const gitDir = gitOut(dir, ['rev-parse', '--path-format=absolute', '--git-dir']);
-  const commonDir = gitOut(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const roots = resolveGitRoots(dir);
+  if (!roots) {
+    return { isRepo: false, isLinked: false, hasCommits: false, mainCheckout: null };
+  }
   const list = gitOut(dir, ['worktree', 'list', '--porcelain']) ?? '';
   const first = /^worktree (.+)$/m.exec(list);
   return {
     isRepo: true,
-    isLinked: Boolean(gitDir && commonDir && gitDir !== commonDir),
+    isLinked: roots.gitDir !== roots.commonDir,
     hasCommits: gitOut(dir, ['rev-parse', '--verify', '-q', 'HEAD']) !== null,
-    mainCheckout: first ? first[1] : dir,
+    mainCheckout: first ? first[1] : roots.repoRoot,
   };
 }
 
@@ -3131,15 +3015,7 @@ export function detectExistingHookManager(dir, mainDir = null) {
       const res = spawnSync('git', ['-C', d, 'config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
       if (res.status === 0 && res.stdout.trim()) {
         const hooksPath = res.stdout.trim();
-        const normalized = hooksPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-        const isRigHooks =
-          normalized === '.rig/hooks' ||
-          normalized === 'scripts/git-hooks' ||
-          normalized.endsWith('/.rig/hooks') ||
-          normalized.endsWith('/scripts/git-hooks') ||
-          path.resolve(d, hooksPath) === path.resolve(d, '.rig/hooks') ||
-          path.resolve(d, hooksPath) === path.resolve(d, 'scripts/git-hooks');
-        if (!isRigHooks) {
+        if (!isRigHooksPath(d, hooksPath)) {
           let name = 'Custom core.hooksPath';
           let type = 'custom';
           if (hooksPath.includes('husky')) {
@@ -3436,13 +3312,7 @@ export function initRepo(
   }
 
   if (stealth && where.isRepo) {
-    let gitCommonDir = null;
-    const cRes = spawnSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
-    if (cRes.status === 0 && cRes.stdout.trim()) {
-      gitCommonDir = cRes.stdout.trim();
-    } else {
-      gitCommonDir = path.join(mainCheckout, '.git');
-    }
+    const gitCommonDir = resolveGitRoots(dir)?.commonDir ?? path.join(mainCheckout, '.git');
     if (gitCommonDir && existsSync(gitCommonDir)) {
       const infoDir = path.join(gitCommonDir, 'info');
       mkdirSync(infoDir, { recursive: true });
@@ -3622,95 +3492,14 @@ export function initRepo(
     }
   }
 
-  copyFileSafe(path.join(rigRoot, 'bin/rig.mjs'), path.join(dir, '.rig/bin/rig.mjs'), {
-    force,
-    copied,
-    skipped,
-    executable: true,
-  });
-  copyFileSafe(path.join(rigRoot, 'rules/AGENTS.md'), path.join(dir, '.rig/rules/AGENTS.md'), {
-    force,
-    copied,
-    skipped,
-  });
-  for (const gateRule of ['ui-change-gate.md', 'contract-change-gate.md']) {
-    const gateRuleSrc = path.join(rigRoot, 'rules', gateRule);
-    if (existsSync(gateRuleSrc)) {
-      copyFileSafe(gateRuleSrc, path.join(dir, '.rig/rules', gateRule), {
-        force,
-        copied,
-        skipped,
-      });
-    }
-  }
-  if (existsSync(path.join(rigRoot, 'templates/profiles.json'))) {
-    copyFileSafe(path.join(rigRoot, 'templates/profiles.json'), path.join(dir, '.rig/templates/profiles.json'), {
-      force,
-      copied,
-      skipped,
-    });
-  }
-  if (existsSync(path.join(rigRoot, 'templates/deny.default'))) {
-    copyFileSafe(path.join(rigRoot, 'templates/deny.default'), path.join(dir, '.rig/templates/deny.default'), {
-      force,
-      copied,
-      skipped,
-    });
-  }
-  copyFileSafe(path.join(rigRoot, 'scripts/check-doc-links.mjs'), path.join(dir, '.rig/scripts/check-doc-links.mjs'), {
-    force,
-    copied,
-    skipped,
-    executable: true,
-  });
-  copyFileSafe(path.join(rigRoot, 'scripts/reflow-docs.mjs'), path.join(dir, '.rig/scripts/reflow-docs.mjs'), {
-    force,
-    copied,
-    skipped,
-    executable: true,
-  });
-  copyFileSafe(path.join(rigRoot, 'hooks/lib/hook-io.mjs'), path.join(dir, '.rig/hooks/lib/hook-io.mjs'), {
-    force,
-    copied,
-    skipped,
-  });
-  copyFileSafe(path.join(rigRoot, 'hooks/lib/hook-io.mjs'), path.join(dir, '.rig/hooks/hook-io.mjs'), {
-    force,
-    copied,
-    skipped,
-  });
-  copyFileSafe(path.join(rigRoot, 'hooks/lib/remote-allowlist.mjs'), path.join(dir, '.rig/hooks/lib/remote-allowlist.mjs'), {
-    force,
-    copied,
-    skipped,
-  });
-  copyFileSafe(path.join(rigRoot, 'hooks/lib/shell-parser.mjs'), path.join(dir, '.rig/hooks/lib/shell-parser.mjs'), {
-    force,
-    copied,
-    skipped,
-  });
-  copyFileSafe(path.join(rigRoot, 'hooks/lib/deny-policy.mjs'), path.join(dir, '.rig/hooks/lib/deny-policy.mjs'), {
+  copyVendoredRigFiles(dir, {
+    rigRoot,
+    includeWorktreeOnly: worktrees,
     force,
     copied,
     skipped,
   });
   seedDenyPolicyIfMissing(dir, { copied, skipped });
-  const rigHookFiles = worktrees
-    ? [
-        'guard-remote-mutation.mjs',
-        'guard-main-checkout-edits.mjs',
-        'guard-symlinked-node-modules.mjs',
-        'guard-secret-exposure.mjs',
-      ]
-    : ['guard-remote-mutation.mjs', 'guard-secret-exposure.mjs'];
-  for (const hf of rigHookFiles) {
-    copyFileSafe(path.join(rigRoot, 'hooks', hf), path.join(dir, '.rig/hooks', hf), {
-      force,
-      copied,
-      skipped,
-      executable: true,
-    });
-  }
 
   const targetHarness = harness || detectRepoHarness(dir) || 'antigravity';
   const resolvedProfile = resolveProfile(targetHarness, profileOpts);
@@ -3808,15 +3597,7 @@ export function ejectRepo(targetDir = process.cwd(), { homeDir = homedir() } = {
     const res = spawnSync('git', ['-C', mainCheckout, 'config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
     if (res.status === 0 && res.stdout.trim()) {
       const hooksPath = res.stdout.trim();
-      const normalized = hooksPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-      const isRigHooks =
-        normalized === '.rig/hooks' ||
-        normalized === 'scripts/git-hooks' ||
-        normalized.endsWith('/.rig/hooks') ||
-        normalized.endsWith('/scripts/git-hooks') ||
-        path.resolve(mainCheckout, hooksPath) === path.resolve(mainCheckout, '.rig/hooks') ||
-        path.resolve(mainCheckout, hooksPath) === path.resolve(mainCheckout, 'scripts/git-hooks');
-      if (isRigHooks) {
+      if (isRigHooksPath(mainCheckout, hooksPath)) {
         const unsetRes = spawnSync('git', ['-C', mainCheckout, 'config', '--unset', 'core.hooksPath'], { encoding: 'utf8' });
         hooksUnset = unsetRes.status === 0;
       }
@@ -3833,8 +3614,7 @@ export function ejectRepo(targetDir = process.cwd(), { homeDir = homedir() } = {
       }
     }
 
-    const cRes = spawnSync('git', ['-C', mainCheckout, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
-    const gitCommonDir = cRes.status === 0 && cRes.stdout.trim() ? cRes.stdout.trim() : path.join(mainCheckout, '.git');
+    const gitCommonDir = resolveGitRoots(mainCheckout)?.commonDir ?? path.join(mainCheckout, '.git');
     if (existsSync(gitCommonDir)) {
       const excludePath = path.join(gitCommonDir, 'info', 'exclude');
       if (existsSync(excludePath)) {
@@ -4096,14 +3876,11 @@ export function runPreCommitHook(targetDir = process.cwd(), { homeDir = homedir(
   const dir = path.resolve(targetDir);
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
 
-  const revRes = git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel');
-  if (revRes.status !== 0) {
+  const roots = resolveGitRoots(dir);
+  if (!roots) {
     return { status: 0, stdout: '', stderr: '' };
   }
-  const lines = revRes.stdout.trim().split('\n');
-  const gitDir = lines[0];
-  const commonDir = lines[1];
-  const repoRoot = lines[2] || dir;
+  const { gitDir, commonDir, topLevel: repoRoot } = roots;
 
   // Initial commit on an unborn repository is always allowed in the main checkout
   const headRes = git('rev-parse', '--verify', '-q', 'HEAD');
@@ -4420,7 +4197,8 @@ export function verifyStampPaths(commonDir, sha, { homeDir = homedir() } = {}) {
 
 export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir = homedir(), rigRoot = RIG_ROOT } = {}) {
   const dir = path.resolve(targetDir || process.cwd());
-  if (!existsSync(dir) || gitOut(dir, ['rev-parse', '--is-inside-work-tree']) !== 'true') {
+  const roots = existsSync(dir) ? resolveGitRoots(dir) : null;
+  if (!roots) {
     throw new Error(`Target directory is not inside a git repository: ${dir}`);
   }
 
@@ -4443,17 +4221,12 @@ export function verifyStamp(targetDir = process.cwd(), { harness = null, homeDir
     );
   }
 
-  const commonDir = gitOut(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (!commonDir) {
-    throw new Error(`Could not resolve git common directory for '${dir}'.`);
-  }
+  const { commonDir, repoRoot } = roots;
 
   const baseSha =
     gitOut(dir, ['merge-base', 'HEAD', 'main']) ||
     gitOut(dir, ['merge-base', 'HEAD', 'master']) ||
     null;
-
-  const repoRoot = path.dirname(commonDir);
   const detectedHarness = harness || detectRepoHarness(dir) || detectRepoHarness(repoRoot) || null;
   let resolvedHarness = detectedHarness;
   let profile = null;

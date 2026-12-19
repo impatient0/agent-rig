@@ -12,6 +12,7 @@ import {
   readHookInput,
   emitDecision,
   existingAncestor,
+  resolveGitRoots,
   isRiggedRepo,
   isWorktreeRiggedRepo,
 } from './lib/hook-io.mjs';
@@ -130,17 +131,9 @@ export function checkEditTarget(filePath, options = {}) {
   const dir = existingAncestor(absPath, cwd);
   if (!dir) return null;
 
-  const res = spawnSync(
-    'git',
-    ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel'],
-    { encoding: 'utf8' },
-  );
-  if (res.status !== 0) return null;
-
-  const [gitDir, commonDir, topLevel] = res.stdout.trim().split('\n');
-  if (!gitDir || !commonDir || !topLevel) return null;
-
-  const repoRoot = path.dirname(commonDir);
+  const roots = resolveGitRoots(dir);
+  if (!roots) return null;
+  const { gitDir, commonDir, topLevel, repoRoot } = roots;
   const targetRoot = isRiggedRepo(repoRoot) ? repoRoot : topLevel;
   if (isWorktreeRiggedRepo(targetRoot)) {
     ensureRepoAttached(targetRoot, { homeDir: options?.homeDir });

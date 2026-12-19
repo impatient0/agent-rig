@@ -96,6 +96,58 @@ test('reflowMarkdown skips YAML frontmatter and checks inFence and standalone li
     reflowMarkdown(withInlineMarker),
     'See `<!-- AGENT-RIG:DOCS:START -->` marker.\nNext sentence follows.\n',
   );
+
+  const withTildeFence = [
+    '~~~~markdown',
+    '~~~',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    '```',
+    'Tilde first. Tilde second.',
+    '~~~~',
+    '',
+    'After tilde first. After tilde second.',
+    '',
+  ].join('\n');
+  assert.equal(
+    reflowMarkdown(withTildeFence),
+    [
+      '~~~~markdown',
+      '~~~',
+      '<!-- AGENT-RIG:DOCS:START -->',
+      '```',
+      'Tilde first. Tilde second.',
+      '~~~~',
+      '',
+      'After tilde first.',
+      'After tilde second.',
+      '',
+    ].join('\n'),
+  );
+
+  const withFourBacktickFence = [
+    '````markdown',
+    '```',
+    'Nested first. Nested second.',
+    '~~~',
+    '````',
+    '',
+    'Outside first. Outside second.',
+    '',
+  ].join('\n');
+  assert.equal(
+    reflowMarkdown(withFourBacktickFence),
+    [
+      '````markdown',
+      '```',
+      'Nested first. Nested second.',
+      '~~~',
+      '````',
+      '',
+      'Outside first.',
+      'Outside second.',
+      '',
+    ].join('\n'),
+  );
 });
 
 test('reflow-docs CLI --check exits 0 when canonical and non-zero without rewriting when dirty', () => {

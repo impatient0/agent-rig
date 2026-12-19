@@ -119,6 +119,10 @@ test('parseDocFrontmatter preserves True/False-prefixed unquoted strings and onl
     'other_slug: false-alarm',
     'collection: true',
     'ephemeral: False',
+    'bool_true_comment: true # keep enabled',
+    'bool_false_comment: false # disable here',
+    'bool_upper_tab_comment: TRUE\t# uppercase',
+    'hash_no_space: true#not-a-comment',
     'quoted_true: "true"',
     "quoted_false: 'false'",
     '---',
@@ -132,9 +136,71 @@ test('parseDocFrontmatter preserves True/False-prefixed unquoted strings and onl
     other_slug: 'false-alarm',
     collection: true,
     ephemeral: false,
+    bool_true_comment: true,
+    bool_false_comment: false,
+    bool_upper_tab_comment: true,
+    hash_no_space: 'true#not-a-comment',
     quoted_true: 'true',
     quoted_false: 'false',
   });
+});
+
+test('extractManagedAgentsBlock and extractManagedDocsBlock match standalone lines outside fenced code blocks', () => {
+  const inlineAndFencedAgents = [
+    'Inline `<!-- AGENT-RIG:START -->` and `<!-- AGENT-RIG:END -->` must be ignored.',
+    '~~~~markdown',
+    '<!-- AGENT-RIG:START -->',
+    'fake inside tilde fence',
+    '```',
+    '<!-- AGENT-RIG:END -->',
+    '~~~~',
+    '<!-- AGENT-RIG:START -->',
+    'real rules',
+    '```markdown',
+    '<!-- AGENT-RIG:END -->',
+    '```',
+    '<!-- AGENT-RIG:END -->',
+    'tail',
+  ].join('\n');
+  const agentsRes = extractManagedAgentsBlock(inlineAndFencedAgents);
+  assert.equal(agentsRes.hasBlock, true);
+  assert.equal(
+    agentsRes.block,
+    [
+      '<!-- AGENT-RIG:START -->',
+      'real rules',
+      '```markdown',
+      '<!-- AGENT-RIG:END -->',
+      '```',
+      '<!-- AGENT-RIG:END -->',
+    ].join('\n'),
+  );
+  assert.equal(agentsRes.before + agentsRes.block + agentsRes.after, inlineAndFencedAgents);
+
+  const inlineAndFencedDocs = [
+    'See `<!-- AGENT-RIG:DOCS:START -->` inline.',
+    '````markdown',
+    '```',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'fake docs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '````',
+    '<!-- AGENT-RIG:DOCS:START -->\r',
+    'real docs\r',
+    '<!-- AGENT-RIG:DOCS:END -->',
+  ].join('\n');
+  const docsRes = extractManagedDocsBlock(inlineAndFencedDocs);
+  assert.equal(docsRes.hasBlock, true);
+  assert.equal(
+    docsRes.block,
+    '<!-- AGENT-RIG:DOCS:START -->\r\nreal docs\r\n<!-- AGENT-RIG:DOCS:END -->',
+  );
+  assert.equal(docsRes.before + docsRes.block + docsRes.after, inlineAndFencedDocs);
+
+  // Only inline or fenced markers -> no block found
+  const onlyFake = 'Inline `<!-- AGENT-RIG:START -->` `<!-- AGENT-RIG:END -->`\n~~~\n<!-- AGENT-RIG:DOCS:START -->\n<!-- AGENT-RIG:DOCS:END -->\n~~~\n';
+  assert.equal(extractManagedAgentsBlock(onlyFake).hasBlock, false);
+  assert.equal(extractManagedDocsBlock(onlyFake).hasBlock, false);
 });
 
 test('buildDocsIndexBlock scans docs and adrs and formats documentation index', () => {

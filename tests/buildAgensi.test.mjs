@@ -8,6 +8,7 @@ import {
   writeFileSync,
   mkdirSync,
   symlinkSync,
+  unlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -414,6 +415,65 @@ test('verifySkillPackage and createZipArchive reject valid and dangling symlinks
     symlinkSync(path.join(tmp, 'missing-target.md'), danglingLink);
     assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package/);
     assert.throws(() => createZipArchive(pkgDir, path.join(tmp, 'out2.zip')), /Symlink found in skill package/);
+    unlinkSync(danglingLink);
+
+    // Dot-prefixed symlink (both valid and dangling) must not slip past symlink detection
+    const dotValidLink = path.join(pkgDir, '.hidden-valid-link');
+    symlinkSync(outsideTarget, dotValidLink);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package: \.hidden-valid-link/);
+    assert.throws(() => createZipArchive(pkgDir, path.join(tmp, 'out3.zip')), /Symlink found in skill package: \.hidden-valid-link/);
+    unlinkSync(dotValidLink);
+
+    const dotDanglingLink = path.join(pkgDir, '.hidden-dangling-link');
+    symlinkSync(path.join(tmp, 'missing-dot-target.md'), dotDanglingLink);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package: \.hidden-dangling-link/);
+    assert.throws(() => createZipArchive(pkgDir, path.join(tmp, 'out4.zip')), /Symlink found in skill package: \.hidden-dangling-link/);
+    unlinkSync(dotDanglingLink);
+
+    // Regular dot-prefixed file is still skipped normally
+    writeFileSync(path.join(pkgDir, '.DS_Store'), 'ignored', 'utf8');
+    assert.equal(verifySkillPackage(pkgDir).valid, true);
+    createZipArchive(pkgDir, path.join(tmp, 'out-hidden-ok.zip'));
+    assert.ok(existsSync(path.join(tmp, 'out-hidden-ok.zip')));
+
+    // Dangling and valid SKILL.md symlinks must be reported as forbidden symlinks, not Missing SKILL.md
+    const skillPath = path.join(pkgDir, 'SKILL.md');
+    const origSkill = readFileSync(skillPath, 'utf8');
+    rmSync(skillPath);
+    symlinkSync(path.join(tmp, 'missing-skill.md'), skillPath);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package: SKILL\.md/);
+
+    unlinkSync(skillPath);
+    symlinkSync(outsideTarget, skillPath);
+    assert.throws(() => verifySkillPackage(pkgDir), /Symlink found in skill package: SKILL\.md/);
+
+    unlinkSync(skillPath);
+    writeFileSync(skillPath, origSkill, 'utf8');
+    assert.equal(verifySkillPackage(pkgDir).valid, true);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('buildAgensiSkills resolves relative outDir against process.cwd() rather than rigRoot', () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rig-agensi-cwd-'));
+  try {
+    const scriptUrl = new URL('../scripts/build-agensi.mjs', import.meta.url).href;
+    const res = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { buildAgensiSkills } from ${JSON.stringify(scriptUrl)};
+buildAgensiSkills({ outDir: 'rel-out', skills: ['secure-credential-handoff'] });`,
+      ],
+      { encoding: 'utf8', cwd: tmp },
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(existsSync(path.join(tmp, 'rel-out/secure-credential-handoff/SKILL.md')));
+    assert.ok(existsSync(path.join(tmp, 'rel-out/secure-credential-handoff.zip')));
+    assert.equal(existsSync(path.join(RIG_ROOT, 'rel-out')), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

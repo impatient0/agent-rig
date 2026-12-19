@@ -184,13 +184,13 @@ export function createZipArchive(packageDir, zipPath) {
   function collect(dir, relPrefix = '') {
     const list = readdirSync(dir);
     for (const item of list) {
-      if (item.startsWith('.') || item.endsWith('.zip')) continue;
       const full = path.join(dir, item);
       const rel = relPrefix ? `${relPrefix}/${item}` : item;
       const st = lstatSync(full);
       if (st.isSymbolicLink()) {
         throw new Error(`Symlink found in skill package: ${rel}`);
       }
+      if (item.startsWith('.') || item.endsWith('.zip')) continue;
       if (st.isDirectory()) {
         collect(full, rel);
       } else if (st.isFile()) {
@@ -528,11 +528,21 @@ export function verifySkillPackage(packageDir) {
   const errors = [];
   const slug = path.basename(packageDir);
 
-  // 1. Verify SKILL.md frontmatter
+  // 1. Verify SKILL.md frontmatter (use lstatSync first so dangling symlinks are reported as symlinks)
   const skillMdPath = path.join(packageDir, 'SKILL.md');
-  if (!existsSync(skillMdPath)) {
+  let skillMdStat;
+  try {
+    skillMdStat = lstatSync(skillMdPath);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!skillMdStat) {
     errors.push(`Missing SKILL.md in ${packageDir}`);
     throw new Error(`Skill package verification failed:\n  ${errors.join('\n  ')}`);
+  }
+  if (skillMdStat.isSymbolicLink()) {
+    errors.push('Symlink found in skill package: SKILL.md');
+    throw new Error(`Skill package verification failed for '${slug}':\n  ${errors.join('\n  ')}`);
   }
 
   const skillContent = readFileSync(skillMdPath, 'utf8');
@@ -548,13 +558,13 @@ export function verifySkillPackage(packageDir) {
   const allFiles = [];
   function walk(dir) {
     for (const item of readdirSync(dir)) {
-      if (item.startsWith('.')) continue;
       const full = path.join(dir, item);
       const st = lstatSync(full);
       if (st.isSymbolicLink()) {
         errors.push(`Symlink found in skill package: ${path.relative(packageDir, full).replace(/\\/g, '/')}`);
         continue;
       }
+      if (item.startsWith('.')) continue;
       if (st.isDirectory()) {
         walk(full);
       } else if (st.isFile()) {
@@ -688,7 +698,7 @@ export function verifySkillPackage(packageDir) {
  * Builds all target skills into <outDir>.
  */
 export function buildAgensiSkills({ outDir = 'dist/agensi', rigRoot = RIG_ROOT, skills = TARGET_SKILLS } = {}) {
-  const resolvedOutDir = path.resolve(rigRoot, outDir);
+  const resolvedOutDir = path.resolve(outDir);
   mkdirSync(resolvedOutDir, { recursive: true });
 
   const results = [];

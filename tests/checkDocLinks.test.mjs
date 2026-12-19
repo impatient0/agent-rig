@@ -326,3 +326,82 @@ test('check-doc-links validates templates/ without orphan failures and treats ag
   }
 });
 
+test('check-doc-links recognizes CommonMark tilde and length-matched fences and ignores non-comment * globs/regexes', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rig-tilde-and-glob-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'user.name', 'Test');
+    mkdirSync(path.join(dir, 'docs'), { recursive: true });
+    mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+
+    writeFileSync(path.join(dir, 'README.md'), '# App\n');
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      '# Agents\n\nSee [Tilde](docs/tilde.md) and [Nested](docs/nested.md).\n', // check-doc-links:ignore
+    );
+    writeFileSync(
+      path.join(dir, 'docs', 'tilde.md'),
+      [
+        '# Tilde',
+        '',
+        '~~~~markdown',
+        '~~~',
+        '<!-- AGENT-RIG:START -->',
+        '```',
+        'See [ignored-in-tilde](docs/ignored-in-tilde.md).', // check-doc-links:ignore
+        '~~~~',
+        '',
+        'See [real-after-tilde](docs/real-after-tilde.md).', // check-doc-links:ignore
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(dir, 'docs', 'nested.md'),
+      [
+        '# Nested',
+        '',
+        '````markdown',
+        '```',
+        'See [ignored-in-backtick](docs/ignored-in-backtick.md).', // check-doc-links:ignore
+        '~~~',
+        '````',
+        '',
+        'See [real-after-backtick](docs/real-after-backtick.md).', // check-doc-links:ignore
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(dir, 'scripts', 'glob.mjs'),
+      [
+        "export const globPat = 'docs/adr/0001-*.md';",
+        'export const re = /^docs\\/.*\\.md$/;',
+      ].join('\n') + '\n',
+    );
+    writeFileSync(
+      path.join(dir, 'scripts', 'comment.mjs'),
+      [
+        '/**',
+        ' * Bad glob: docs/adr/0001-*.md', // check-doc-links:ignore
+        ' */',
+        'export const ok = true;',
+      ].join('\n') + '\n',
+    );
+
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'initial');
+
+    const fail = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.notEqual(fail.status, 0);
+    assert.doesNotMatch(fail.stderr, /ignored-in-tilde\.md/);
+    assert.doesNotMatch(fail.stderr, /ignored-in-backtick\.md/);
+    assert.doesNotMatch(fail.stderr, /scripts\/glob\.mjs/);
+    assert.match(fail.stderr, /real-after-tilde\.md/);
+    assert.match(fail.stderr, /real-after-backtick\.md/);
+    assert.match(fail.stderr, /scripts\/comment\.mjs:2.*comment cites glob path/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

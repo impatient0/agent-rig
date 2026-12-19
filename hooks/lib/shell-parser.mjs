@@ -280,6 +280,7 @@ function splitTopLevel(str, mode) {
   let i = 0;
   let atWordBoundary = true;
   const scoped = mode === 'scoped-lists';
+  const enterStack = [];
   const cut = (endIdx, step) => {
     const raw = str.slice(start, endIdx).trim();
     if (raw) parts.push(scoped ? { type: 'list', raw } : raw);
@@ -327,9 +328,23 @@ function splitTopLevel(str, mode) {
         const next = str[i + 1] ?? '';
         if (next !== '>' && prev !== '>' && prev !== '<' && prev !== '|') { cut(i, 1); continue; }
       }
-      if (ch === '(' || ch === ')') {
+      if (ch === '(') {
         cut(i, 1);
-        parts.push({ type: ch === '(' ? 'enter' : 'exit' });
+        enterStack.push(parts.length);
+        parts.push({ type: 'enter' });
+        continue;
+      }
+      if (ch === ')') {
+        cut(i, 1);
+        if (enterStack.length > 0) {
+          const enterIdx = enterStack.pop();
+          if (/^[ \t]*\|(?!\|)&?\s*[^\s;|&#)]/.test(str.slice(i))) {
+            for (let k = enterIdx + 1; k < parts.length; k++) {
+              if (parts[k].type === 'list') parts[k].piped = true;
+            }
+          }
+        }
+        parts.push({ type: 'exit' });
         continue;
       }
     } else if (mode === 'pipeline') {
@@ -359,16 +374,24 @@ export function resolveShellPath(targetPath, cwd, homeDir = homedir()) {
 
 /**
  * Traverses shell command stages in execution order with `~`-aware `cd` tracking,
- * lexically scoped unquoted `(...)` subshells, command substitutions (`$(...)`, backticks),
- * and nested shell invocations (`bash -c`, `eval`)
+ * lexically scoped unquoted `(...)` subshells, piped-subshell `isPiped` propagation,
+ * command substitutions (`$(...)`, backticks), and nested shell invocations (`bash -c`, `eval`)
  * (governed by docs/adr/0004-strict-unrigged-repository-isolation.md Decision 3 and
  * docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md Decision 2).
  *
  * Returning `false` from `visitor` stops traversal early.
+ * `onSkip(reason)` is called with `'empty'` or `'max-depth'` when a nested shell or
+ * command substitution is skipped without inspection.
  */
-export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(), maxDepth = 10 } = {}) {
+export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(), maxDepth = 10, onSkip } = {}) {
   const walk = (cmd, baseCwd, depth) => {
-    if (typeof cmd !== 'string' || !cmd.trim() || depth > maxDepth) return true;
+    if (typeof cmd !== 'string' || !cmd.trim() || depth > maxDepth) {
+      if (depth > 0) {
+        // Callers granting explicitAllow opt in via onSkip; other guards only scan reachable stages.
+        onSkip?.(depth > maxDepth ? 'max-depth' : 'empty');
+      }
+      return true;
+    }
     let activeCwd = baseCwd;
     const cwdStack = [];
 
@@ -397,7 +420,7 @@ export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(
         const tokens = tokenize(raw);
         const parsed = stripWrappers(tokens);
         const nested = parseNestedCommand(tokens);
-        if (nested) {
+        if (nested !== null) {
           if (walk(nested, activeCwd, depth + 1) === false) return false;
           continue;
         }
@@ -409,7 +432,7 @@ export function traverseShellCommand(command, cwd, visitor, { homeDir = homedir(
           wrappers: parsed.wrappers,
           envAssignments: parsed.envAssignments,
           cwd: activeCwd,
-          isPiped: idx < stages.length - 1,
+          isPiped: Boolean(item.piped) || idx < stages.length - 1,
         });
         if (cont === false) return false;
       }

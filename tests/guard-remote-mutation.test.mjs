@@ -519,6 +519,54 @@ test('explicit allow override applies to pure allowlisted commands on Claude Cod
   }
 });
 
+test('explicit allow is withheld when any nested shell or command substitution is empty or exceeds maxDepth', () => {
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));
+  try {
+    allowRemoteHost(root, 'burner-vps', { ttlMs: parseDurationMs('4h') });
+    const opts = { homeDir: fakeHome };
+
+    const wrapSubst = (depth) => {
+      let cmd = 'ssh root@burner-vps uptime';
+      for (let i = 0; i < depth; i++) {
+        cmd = `ssh root@burner-vps "$(${cmd})"`;
+      }
+      return cmd;
+    };
+
+    assert.equal(evaluateCommand(wrapSubst(10), root, opts).explicitAllow, true);
+
+    for (const cmd of [
+      'ssh root@burner-vps uptime && bash -c ""',
+      'ssh root@burner-vps uptime && sh -c "   "',
+      'ssh root@burner-vps uptime && eval ""',
+      'ssh root@burner-vps uptime && eval "   "',
+      'ssh root@burner-vps "$()"',
+      wrapSubst(11),
+    ]) {
+      const res = evaluateCommand(cmd, root, opts);
+      assert.equal(res.decision, 'allow', `expected allow for: ${cmd}`);
+      assert.equal(res.explicitAllow, false, `expected explicitAllow=false for: ${cmd}`);
+    }
+
+    const claudeDefer = spawnSync(process.execPath, [HOOK, '--harness=claude'], {
+      env: { ...process.env, HOME: fakeHome },
+      input: JSON.stringify({
+        cwd: root,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'ssh root@burner-vps uptime && sh -c "   "' },
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(claudeDefer.status, 0);
+    assert.equal(claudeDefer.stdout.trim(), '');
+  } finally {
+    cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
 test('rig allow remote CLI manages repo-scoped entries and lists ~/.ssh/config fallback hosts', () => {
   const { root, cleanup } = makeRepoWithBranch({ rigged: true });
   const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-home-'));

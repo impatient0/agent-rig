@@ -877,7 +877,13 @@ export function evaluateCommand(command, cwd = process.cwd(), options = {}) {
       }
       return true;
     },
-    { homeDir },
+    {
+      homeDir,
+      // Empty or depth-exceeded nested shells are uninspected; never grant explicitAllow.
+      onSkip: () => {
+        allSegmentsAllowlistedOrCd = false;
+      },
+    },
   );
 
   if (askResult) return askResult;

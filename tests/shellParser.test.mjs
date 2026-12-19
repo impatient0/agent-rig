@@ -215,3 +215,82 @@ test('traverseShellCommand scopes (...) subshell cd, expands ~/, tracks pipeline
     { bin: 'after', cwd: path.resolve('/unrigged') },
   ]);
 });
+
+test('traverseShellCommand propagates isPiped for piped (...) subshells without marking unpiped or || subshells', () => {
+  const collect = (cmd) => {
+    const out = [];
+    traverseShellCommand(cmd, '/repo', (stage) => {
+      out.push({ bin: stage.bin, cwd: stage.cwd, isPiped: stage.isPiped });
+      return true;
+    });
+    return out;
+  };
+
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml) | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml) |& jq . | wc -l'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'wc', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('((cd a && sops -d one.yaml) && sops -d two.yaml) | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('((cd a && sops -d one.yaml) | jq .) && sops -d two.yaml'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && cmd1) | (cd b && cmd2) | cmd3'), [
+    { bin: 'cmd1', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'cmd2', cwd: path.resolve('/repo/b'), isPiped: true },
+    { bin: 'cmd3', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect(') ; (cd a && sops -d secrets.sops.yaml) | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && cmd1) | (cat)'), [
+    { bin: 'cmd1', cwd: path.resolve('/repo/a'), isPiped: true },
+    { bin: 'cat', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+
+  // Unpiped, ||, &&, and dangling pipe subshells stay isPiped: false
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml)'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml) || echo fail'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: false },
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml) && echo ok'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: false },
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd a && sops -d secrets.sops.yaml) |'), [
+    { bin: 'sops', cwd: path.resolve('/repo/a'), isPiped: false },
+  ]);
+});
+
+test('traverseShellCommand invokes onSkip for empty or over-deep nested shells and command substitutions', () => {
+  const skippedFor = (cmd, maxDepth = 10) => {
+    const reasons = [];
+    traverseShellCommand(cmd, '/repo', () => true, { maxDepth, onSkip: (reason) => reasons.push(reason) });
+    return reasons;
+  };
+
+  // Top-level empty command is not a skipped nested shell
+  assert.deepEqual(skippedFor('   '), []);
+  assert.deepEqual(skippedFor('bash -c "echo hi"', 1), []);
+
+  assert.deepEqual(skippedFor('bash -c ""'), ['empty']);
+  assert.deepEqual(skippedFor('sh -c "   "'), ['empty']);
+  assert.deepEqual(skippedFor('eval ""'), ['empty']);
+  assert.deepEqual(skippedFor('echo "$()"'), ['empty']);
+  assert.deepEqual(skippedFor('bash -c "bash -c \\"echo hi\\""', 1), ['max-depth']);
+  assert.deepEqual(skippedFor('echo "$(echo "$(echo hi)")"', 1), ['max-depth']);
+});

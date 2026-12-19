@@ -11,7 +11,7 @@ test('parses Antigravity PreToolUse payload and formats { decision, reason } out
       args: { CommandLine: 'ssh prod-box uptime' },
     },
   });
-  const parsed = parseHookInput(input, { argv: ['--harness=antigravity'], env: {} });
+  const parsed = parseHookInput(input, { argv: ['--harness=antigravity'] });
   assert.equal(parsed.harness, 'antigravity');
   assert.equal(parsed.schema, 'antigravity');
   assert.equal(parsed.toolName, 'run_command');
@@ -32,7 +32,7 @@ test('parses Claude Code PreToolUse payload and formats hookSpecificOutput envel
     tool_input: { file_path: '/tmp/project/src/index.js' },
     cwd: '/tmp/project',
   });
-  const parsed = parseHookInput(input, { argv: ['--harness=claude'], env: {} });
+  const parsed = parseHookInput(input, { argv: ['--harness=claude'] });
   assert.equal(parsed.harness, 'claude');
   assert.equal(parsed.schema, 'claude');
   assert.equal(parsed.filePath, '/tmp/project/src/index.js');
@@ -58,16 +58,27 @@ test('parses Claude Code PreToolUse payload and formats hookSpecificOutput envel
   });
 });
 
-test('a third-party harness using Claude JSON schema without --harness=claude keeps generic harness identity', () => {
-  const input = JSON.stringify({
+test('schema and environment variables never promote harness identity without --harness', () => {
+  const claudeInput = JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: 'Edit',
     tool_input: { file_path: '/tmp/project/src/index.js' },
   });
-  const parsed = parseHookInput(input, { argv: [], env: {} });
-  assert.equal(parsed.schema, 'claude');
-  assert.equal(parsed.harness, 'generic');
-  assert.equal(resolveHarness([], {}), 'generic');
+  const claudeParsed = parseHookInput(claudeInput, {
+    argv: [],
+    env: { CLAUDE_PROJECT_DIR: '/tmp/project', CLAUDE_PLUGIN_ROOT: '/tmp/plugin' },
+  });
+  assert.equal(claudeParsed.schema, 'claude');
+  assert.equal(claudeParsed.harness, 'generic');
+
+  const agyInput = JSON.stringify({
+    workspacePaths: ['/tmp/project'],
+    toolCall: { name: 'edit_file', args: { Path: '/tmp/project/src/index.js' } },
+  });
+  const agyParsed = parseHookInput(agyInput, { argv: [] });
+  assert.equal(agyParsed.schema, 'antigravity');
+  assert.equal(agyParsed.harness, 'generic');
+  assert.equal(resolveHarness([]), 'generic');
 });
 
 test('normalizes Antigravity and Claude Code read and search tool arguments', () => {
@@ -76,7 +87,7 @@ test('normalizes Antigravity and Claude Code read and search tool arguments', ()
       workspacePaths: ['/tmp/project'],
       toolCall: { name: 'view_file', args: { AbsolutePath: '/tmp/project/.env' } },
     }),
-    { argv: ['--harness=antigravity'], env: {} },
+    { argv: ['--harness=antigravity'] },
   );
   assert.equal(agyView.toolName, 'view_file');
   assert.equal(agyView.filePath, '/tmp/project/.env');
@@ -90,7 +101,7 @@ test('normalizes Antigravity and Claude Code read and search tool arguments', ()
         args: { SearchPath: '/tmp/project', Includes: ['*.env', '*.key'], Query: 'SECRET' },
       },
     }),
-    { argv: ['--harness=antigravity'], env: {} },
+    { argv: ['--harness=antigravity'] },
   );
   assert.equal(agyGrep.searchPath, '/tmp/project');
   assert.equal(agyGrep.filePath, '/tmp/project');
@@ -103,20 +114,30 @@ test('normalizes Antigravity and Claude Code read and search tool arguments', ()
       tool_input: { path: '/tmp/project', glob: '*.tfstate', pattern: 'password' },
       cwd: '/tmp/project',
     }),
-    { argv: ['--harness=claude'], env: {} },
+    { argv: ['--harness=claude'] },
   );
   assert.equal(claudeGrep.searchPath, '/tmp/project');
   assert.deepEqual(claudeGrep.searchGlobs, ['*.tfstate']);
 
-  const claudeGlob = parseHookInput(
+  const unregisteredGlob = parseHookInput(
     JSON.stringify({
       hook_event_name: 'PreToolUse',
       tool_name: 'Glob',
       tool_input: { path: '/tmp/project', pattern: '**/.env*' },
       cwd: '/tmp/project',
     }),
-    { argv: ['--harness=claude'], env: {} },
+    { argv: ['--harness=claude'] },
   );
-  assert.equal(claudeGlob.searchPath, '/tmp/project');
-  assert.deepEqual(claudeGlob.searchGlobs, ['**/.env*']);
+  assert.equal(unregisteredGlob.searchPath, '/tmp/project');
+  assert.deepEqual(unregisteredGlob.searchGlobs, []);
+
+  const unregisteredFind = parseHookInput(
+    JSON.stringify({
+      workspacePaths: ['/tmp/project'],
+      toolCall: { name: 'find_by_name', args: { SearchDirectory: '/tmp/project', Pattern: '*.key' } },
+    }),
+    { argv: ['--harness=antigravity'] },
+  );
+  assert.equal(unregisteredFind.searchPath, '/tmp/project');
+  assert.deepEqual(unregisteredFind.searchGlobs, []);
 });

@@ -36,28 +36,38 @@ function makeRepoWithBranch({ rigged = true } = {}) {
 }
 
 test('flags commands that mutate state outside the working tree', () => {
-  assert.ok(checkCommand('ssh user@host ls'));
-  assert.ok(checkCommand('scp file.txt user@host:/tmp/'));
-  assert.ok(checkCommand('rsync -avz ./dist/ user@host:/var/www/'));
-  assert.ok(checkCommand('crontab -e'));
-  assert.ok(checkCommand('crontab -r'));
-  assert.ok(checkCommand('docker -H ssh://me@box ps'));
-  assert.ok(checkCommand('DOCKER_HOST=ssh://me@box docker compose up -d'));
-  assert.ok(checkCommand('git push origin main'));
-  assert.ok(checkCommand('git push --force origin feature/x'));
-  assert.ok(checkCommand('gh pr create --fill'));
-  assert.ok(checkCommand('gh release create v1.0.0'));
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  try {
+    assert.ok(checkCommand('ssh user@host ls', root));
+    assert.ok(checkCommand('scp file.txt user@host:/tmp/', root));
+    assert.ok(checkCommand('rsync -avz ./dist/ user@host:/var/www/', root));
+    assert.ok(checkCommand('crontab -e', root));
+    assert.ok(checkCommand('crontab -r', root));
+    assert.ok(checkCommand('docker -H ssh://me@box ps', root));
+    assert.ok(checkCommand('DOCKER_HOST=ssh://me@box docker compose up -d', root));
+    assert.ok(checkCommand('git push origin main', root));
+    assert.ok(checkCommand('git push --force origin feature/x', root));
+    assert.ok(checkCommand('gh pr create --fill', root));
+    assert.ok(checkCommand('gh release create v1.0.0', root));
+  } finally {
+    cleanup();
+  }
 });
 
 test('flags nested commands, double-quoted subshells, and force refspecs', () => {
-  assert.ok(checkCommand('bash -c "git push --force origin main"'));
-  assert.ok(checkCommand('echo "$(ssh host)"'));
-  const refReason = checkCommand('git push origin +feat:main');
-  assert.ok(refReason);
-  assert.match(refReason, /pushes directly to `main` \/ `master`|force-pushes or deletes a remote ref/);
-  assert.ok(checkCommand('git push origin +ref:ref'));
-  assert.ok(checkCommand('eval "git push origin main"'));
-  assert.ok(checkCommand('echo `ssh host`'));
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  try {
+    assert.ok(checkCommand('bash -c "git push --force origin main"', root));
+    assert.ok(checkCommand('echo "$(ssh host)"', root));
+    const refReason = checkCommand('git push origin +feat:main', root);
+    assert.ok(refReason);
+    assert.match(refReason, /pushes directly to `main` \/ `master`|force-pushes or deletes a remote ref/);
+    assert.ok(checkCommand('git push origin +ref:ref', root));
+    assert.ok(checkCommand('eval "git push origin main"', root));
+    assert.ok(checkCommand('echo `ssh host`', root));
+  } finally {
+    cleanup();
+  }
 });
 
 test('flags bare git push on main and allows bare git push on feature branch', () => {
@@ -74,46 +84,58 @@ test('flags bare git push on main and allows bare git push on feature branch', (
 });
 
 test('leaves local work unprompted, including text that merely mentions remote tools', () => {
-  assert.equal(checkCommand('npm test'), null);
-  assert.equal(checkCommand('crontab -l'), null);
-  assert.equal(checkCommand('gh pr view 12'), null);
-  assert.equal(checkCommand('gh pr list'), null);
-  assert.equal(checkCommand('git push -u origin feature/my-slice'), null);
-  assert.equal(checkCommand('git commit -m "fix ssh and rsync docs"'), null);
-  assert.equal(checkCommand('echo "git push --force origin main"'), null);
-  assert.equal(checkCommand('echo \'$(ssh host)\''), null);
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  try {
+    assert.equal(checkCommand('npm test', root), null);
+    assert.equal(checkCommand('crontab -l', root), null);
+    assert.equal(checkCommand('gh pr view 12', root), null);
+    assert.equal(checkCommand('gh pr list', root), null);
+    assert.equal(checkCommand('git push -u origin feature/my-slice', root), null);
+    assert.equal(checkCommand('git commit -m "fix ssh and rsync docs"', root), null);
+    assert.equal(checkCommand('echo "git push --force origin main"', root), null);
+    assert.equal(checkCommand('echo \'$(ssh host)\'', root), null);
+  } finally {
+    cleanup();
+  }
 });
 
 test('end-to-end CLI works for both Antigravity and Claude Code stdin payloads', () => {
-  const agyRes = spawnSync(
-    process.execPath,
-    [HOOK, '--harness=antigravity'],
-    {
-      input: JSON.stringify({
-        toolCall: { name: 'run_command', args: { CommandLine: 'git push origin main' } },
-      }),
-      encoding: 'utf8',
-    },
-  );
-  assert.equal(agyRes.status, 0);
-  const agyOut = JSON.parse(agyRes.stdout);
-  assert.equal(agyOut.decision, 'ask');
+  const { root, cleanup } = makeRepoWithBranch({ rigged: true });
+  try {
+    const agyRes = spawnSync(
+      process.execPath,
+      [HOOK, '--harness=antigravity'],
+      {
+        input: JSON.stringify({
+          workspacePaths: [root],
+          toolCall: { name: 'run_command', args: { CommandLine: 'git push origin main' } },
+        }),
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(agyRes.status, 0);
+    const agyOut = JSON.parse(agyRes.stdout);
+    assert.equal(agyOut.decision, 'ask');
 
-  const claudeRes = spawnSync(
-    process.execPath,
-    [HOOK, '--harness=claude'],
-    {
-      input: JSON.stringify({
-        hook_event_name: 'PreToolUse',
-        tool_name: 'Bash',
-        tool_input: { command: 'git push origin main' },
-      }),
-      encoding: 'utf8',
-    },
-  );
-  assert.equal(claudeRes.status, 0);
-  const claudeOut = JSON.parse(claudeRes.stdout);
-  assert.equal(claudeOut.hookSpecificOutput.permissionDecision, 'ask');
+    const claudeRes = spawnSync(
+      process.execPath,
+      [HOOK, '--harness=claude'],
+      {
+        input: JSON.stringify({
+          cwd: root,
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Bash',
+          tool_input: { command: 'git push origin main' },
+        }),
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(claudeRes.status, 0);
+    const claudeOut = JSON.parse(claudeRes.stdout);
+    assert.equal(claudeOut.hookSpecificOutput.permissionDecision, 'ask');
+  } finally {
+    cleanup();
+  }
 });
 
 test('end-to-end CLI flags bare git push on main and allows on feature branch', () => {
@@ -289,12 +311,19 @@ test('fails closed on ambiguous SSH options, variables, unallowed jump hosts, an
     assert.equal(checkCommand('ssh -J burner-bastion burner-vps uptime', root, opts), null);
     assert.equal(checkCommand('ssh -o ProxyJump=burner-bastion burner-vps uptime', root, opts), null);
 
-    // Self-escalation guard: mutating `rig allow` prompts, read-only `--list` does not
+    // Self-escalation guard: mutating `rig allow` prompts, read-only `--list` / positional `list` do not
     assert.ok(checkCommand('rig allow remote prod-box', root, opts));
+    assert.ok(checkCommand('rig allow remote prod-box list', root, opts));
+    assert.ok(checkCommand('rig allow remote prod-box --ttl 4h list', root, opts));
+    assert.ok(checkCommand('rig allow remote --revoke list', root, opts));
+    assert.ok(checkCommand('rig allow remote --clear --list', root, opts));
+    assert.ok(checkCommand('rig allow remote --ttl list prod-box', root, opts));
     assert.ok(checkCommand('rig allow remote --clear', root, opts));
     assert.ok(checkCommand('node bin/rig.mjs allow remote prod-box', root, opts));
+    assert.ok(checkCommand('node bin/rig.mjs allow remote prod-box list', root, opts));
     assert.equal(checkCommand('rig allow remote --list', root, opts), null);
     assert.equal(checkCommand('rig allow remote list', root, opts), null);
+    assert.equal(checkCommand('rig allow remote --repo /tmp/repo list', root, opts), null);
   } finally {
     cleanup();
     rmSync(fakeHome, { recursive: true, force: true });
@@ -682,6 +711,49 @@ test('flagged wrappers are stripped uniformly across remote mutation guards whil
     assert.equal(checkCommand('env -i gh pr view 12', root, opts), null);
   } finally {
     cleanup();
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('scopes (...) subshell cd and expands ~/ across cd, git -C, and IaC directory flags', () => {
+  const rigged = makeRepoWithBranch({ rigged: true });
+  const unrigged = makeRepoWithBranch({ rigged: false });
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-remote-home-'));
+  try {
+    const homeRigged = path.join(fakeHome, 'rigged');
+    const homeUnrigged = path.join(fakeHome, 'unrigged');
+    const initRepo = (dir, isRigged) => {
+      mkdirSync(dir, { recursive: true });
+      spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+      if (isRigged) {
+        mkdirSync(path.join(dir, '.rig/hooks'), { recursive: true });
+        writeFileSync(path.join(dir, '.rig/hooks/pre-commit'), '#!/bin/sh\nexit 0\n');
+      }
+    };
+    initRepo(homeRigged, true);
+    initRepo(homeUnrigged, false);
+    const opts = { homeDir: fakeHome };
+
+    // Subshell cd does not leak across (...) boundaries
+    assert.equal(checkCommand(`(cd "${rigged.root}" && echo ok) && ssh user@host ls`, unrigged.root, opts), null);
+    assert.ok(checkCommand(`(cd "${unrigged.root}" && echo ok) && ssh user@host ls`, rigged.root, opts));
+    assert.ok(checkCommand(`(cd "${rigged.root}" && git push origin main)`, unrigged.root, opts));
+    assert.ok(
+      checkCommand(`(cd "${rigged.root}" && (cd "${unrigged.root}" && echo ok) && git push origin main)`, unrigged.root, opts),
+    );
+
+    // Home expansion across cd, git -C, terraform/tofu/terragrunt directory flags
+    assert.ok(checkCommand('cd ~/rigged && ssh user@host ls', unrigged.root, opts));
+    assert.ok(checkCommand('cd ~/rigged && git push origin main', unrigged.root, opts));
+    assert.ok(checkCommand('git -C ~/rigged push origin main', unrigged.root, opts));
+    assert.ok(checkCommand('terraform -chdir=~/rigged apply', unrigged.root, opts));
+    assert.ok(checkCommand('tofu -chdir ~/rigged plan', unrigged.root, opts));
+    assert.ok(checkCommand('terragrunt --terragrunt-working-dir ~/rigged apply', unrigged.root, opts));
+    assert.equal(checkCommand('terraform -chdir=~/unrigged apply', rigged.root, opts), null);
+    assert.equal(checkCommand('cd ~ && ssh user@host ls', rigged.root, opts), null);
+  } finally {
+    rigged.cleanup();
+    unrigged.cleanup();
     rmSync(fakeHome, { recursive: true, force: true });
   }
 });

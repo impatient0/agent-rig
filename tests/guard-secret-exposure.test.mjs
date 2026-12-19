@@ -85,6 +85,26 @@ test('unrigged repository isolation allows host/repo reads while rigged sessions
       evaluateCommand(`cd "${unrigged.root}" && cat ~/.ssh/id_ed25519`, rigged.wt, { homeDir: rigged.homeDir, rigRoot: RIG_ROOT }).decision,
       'deny',
     );
+
+    // Subshell `cd` into a rigged repo does not leak into outer unrigged commands
+    assert.equal(
+      evaluateCommand(`(cd "${rigged.root}" && echo ok) && cat .env`, unrigged.root, { homeDir: unrigged.homeDir, rigRoot: RIG_ROOT }).decision,
+      'allow',
+    );
+    assert.equal(
+      evaluateCommand(`cd "${rigged.root}" && (cd "${unrigged.root}" && echo ok) && cat .env`, unrigged.root, { homeDir: unrigged.homeDir, rigRoot: RIG_ROOT }).decision,
+      'deny',
+    );
+
+    // Home expansion on `cd ~/` tracks into rigged repo from unrigged cwd
+    const homeRigged = path.join(rigged.homeDir, 'rigged-proj');
+    mkdirSync(path.join(homeRigged, '.rig/hooks'), { recursive: true });
+    writeFileSync(path.join(homeRigged, '.rig/hooks/pre-commit'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(path.join(homeRigged, '.env'), 'SECRET=1\n');
+    assert.equal(
+      evaluateCommand('cd ~/rigged-proj && cat .env', unrigged.root, { homeDir: rigged.homeDir, rigRoot: RIG_ROOT }).decision,
+      'deny',
+    );
   } finally {
     unrigged.cleanup();
     rigged.cleanup();

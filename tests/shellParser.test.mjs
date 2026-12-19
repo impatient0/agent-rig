@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import {
   stripHeredocs,
   maskQuotes,
@@ -11,6 +12,8 @@ import {
   splitCommandLists,
   splitSegments,
   hasStdoutRedirect,
+  resolveShellPath,
+  traverseShellCommand,
 } from '../hooks/lib/shell-parser.mjs';
 
 test('stripHeredocs strips heredoc bodies while ignoring here-strings and quoted markers', () => {
@@ -129,4 +132,66 @@ test('splitCommandLists and splitSegments separate command lists from pipeline s
   assert.deepEqual(lists[2].stages, ['cat .env', 'grep -q KEY']);
   assert.deepEqual(tokenize(lists[3].stages[0]), ['echo', 'a && b | c']);
   assert.equal(splitSegments('a && b | c; d').length, 4);
+});
+
+test('resolveShellPath expands ~ and ~/ against homeDir and resolves relative paths against cwd', () => {
+  const home = '/fake/home';
+  const cwd = '/repo/base';
+  assert.equal(resolveShellPath('~', cwd, home), path.resolve(home));
+  assert.equal(resolveShellPath('~/projects/app', cwd, home), path.resolve(home, 'projects/app'));
+  assert.equal(resolveShellPath('~/projects/../other', cwd, home), path.resolve(home, 'other'));
+  assert.equal(resolveShellPath('sub/dir', cwd, home), path.resolve(cwd, 'sub/dir'));
+  assert.equal(resolveShellPath('/abs/path', cwd, home), path.resolve('/abs/path'));
+  assert.equal(resolveShellPath('  ', cwd, home), null);
+  assert.equal(resolveShellPath(null, cwd, home), null);
+});
+
+test('traverseShellCommand scopes (...) subshell cd, expands ~/, tracks pipelines, and supports early stop', () => {
+  const home = '/fake/home';
+  const base = '/repo/base';
+  const visited = [];
+  const cmd = [
+    '(cd ~/sub-a && (cd ../sub-b && step1) && step2) && step3',
+    'step4 |& step5',
+    'bash -c "cd /nested && step6" && step7',
+    'echo $(cd /subst && step8) && step9',
+    ') ; step10',
+  ].join('; ');
+
+  traverseShellCommand(
+    cmd,
+    base,
+    (stage) => {
+      visited.push({ bin: stage.bin, cwd: stage.cwd, isPiped: stage.isPiped });
+      return true;
+    },
+    { homeDir: home },
+  );
+
+  assert.deepEqual(visited, [
+    { bin: 'step1', cwd: path.resolve(home, 'sub-b'), isPiped: false },
+    { bin: 'step2', cwd: path.resolve(home, 'sub-a'), isPiped: false },
+    { bin: 'step3', cwd: base, isPiped: false },
+    { bin: 'step4', cwd: base, isPiped: true },
+    { bin: 'step5', cwd: base, isPiped: false },
+    { bin: 'step6', cwd: path.resolve('/nested'), isPiped: false },
+    { bin: 'step7', cwd: base, isPiped: false },
+    { bin: 'step8', cwd: path.resolve('/subst'), isPiped: false },
+    { bin: 'echo', cwd: base, isPiped: false },
+    { bin: 'step9', cwd: base, isPiped: false },
+    { bin: 'step10', cwd: base, isPiped: false },
+  ]);
+
+  const early = [];
+  const completed = traverseShellCommand(
+    'first && second && third',
+    base,
+    (stage) => {
+      early.push(stage.bin);
+      return stage.bin !== 'second';
+    },
+    { homeDir: home },
+  );
+  assert.equal(completed, false);
+  assert.deepEqual(early, ['first', 'second']);
 });

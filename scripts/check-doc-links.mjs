@@ -620,7 +620,7 @@ function walkCode(target, out = []) {
   return out;
 }
 
-function slugify(headingText) {
+export function slugify(headingText) {
   return headingText
     .trim()
     .toLowerCase()

@@ -149,7 +149,7 @@ function checkGitPush(segOrTokens, cwd, homeDir) {
 
 /**
  * Prevents agents from silently mutating the agent-rig remote host allowlist itself.
- * Read-only `--list` / `list` / `--help` invocations pass unprompted.
+ * Only canonical read-only `--list` and standalone `--help` / `-h` invocations pass unprompted.
  */
 function checkRigAllowMutation(segOrTokens) {
   const { bin, rest } = stripWrappers(toTokens(segOrTokens));
@@ -171,7 +171,7 @@ function checkRigAllowMutation(segOrTokens) {
   const positional = [];
   let hasListFlag = false;
   let hasHelpFlag = false;
-  let hasMutateFlag = false;
+  let hasMutatingOrUnknownFlag = false;
   for (let i = 0; i < afterTopic.length; i++) {
     const a = afterTopic[i];
     if (a === '--') {
@@ -182,23 +182,41 @@ function checkRigAllowMutation(segOrTokens) {
       hasHelpFlag = true;
       continue;
     }
-    if (a === '--list' || a === '-l') {
+    if (a === '--list') {
       hasListFlag = true;
       continue;
     }
+    if (a === '--json') {
+      continue;
+    }
+    if (a === '--home' || a.startsWith('--home=')) {
+      if (a === '--home') {
+        if (i + 1 < afterTopic.length) i++;
+        else hasMutatingOrUnknownFlag = true;
+      } else if (a.length === '--home='.length) {
+        hasMutatingOrUnknownFlag = true;
+      }
+      continue;
+    }
     if (a === '--clear' || a === '--permanent' || a === '--revoke' || a.startsWith('--revoke=')) {
-      hasMutateFlag = true;
+      hasMutatingOrUnknownFlag = true;
       if (a === '--revoke') i++;
       continue;
     }
-    if ((a === '--home' || a === '--repo' || a === '--ttl') && i + 1 < afterTopic.length) {
-      i++;
+    if (a === '--ttl' || a.startsWith('--ttl=')) {
+      hasMutatingOrUnknownFlag = true;
+      if (a === '--ttl') i++;
       continue;
     }
-    if (a.startsWith('-')) continue;
+    if (a.startsWith('-')) {
+      hasMutatingOrUnknownFlag = true;
+      continue;
+    }
     positional.push(a);
   }
-  const isReadOnly = hasHelpFlag || (!hasMutateFlag && (hasListFlag || positional[0] === 'list'));
+  const isReadOnly =
+    !hasMutatingOrUnknownFlag &&
+    ((hasListFlag && positional.length <= 1) || (hasHelpFlag && positional.length === 0));
   if (isReadOnly) return null;
 
   return 'modifies the agent-rig remote host allowlist (`rig allow`)';

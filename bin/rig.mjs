@@ -4794,6 +4794,7 @@ async function main() {
 
     const rest = args.slice(2);
     let json = false;
+    let helpMode = false;
     let homeDir = homedir();
     let ttlStr = null;
     let permanent = false;
@@ -4804,6 +4805,10 @@ async function main() {
 
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i];
+      if (a === '--help' || a === '-h') {
+        helpMode = true;
+        continue;
+      }
       if (a === '--json') {
         json = true;
         continue;
@@ -4852,6 +4857,11 @@ async function main() {
         process.exit(1);
       }
       positional.push(a);
+    }
+
+    if (helpMode) {
+      console.log(`Usage:\n${ALLOW_REMOTE_USAGE}`);
+      return;
     }
 
     try {

@@ -312,7 +312,7 @@ function splitTopLevel(str, mode) {
       continue;
     }
     if (ch === '\\') { i += 2; atWordBoundary = false; continue; }
-    if (ch === '$' && str[i + 1] === '(') { i = scanCommandSubstitutionEnd(str, i); atWordBoundary = false; continue; }
+    if ((ch === '$' || ch === '<' || ch === '>') && str[i + 1] === '(') { i = scanCommandSubstitutionEnd(str, i); atWordBoundary = false; continue; }
     if (ch === '`') { i = scanBacktickEnd(str, i); atWordBoundary = false; continue; }
     if (ch === '#' && atWordBoundary) {
       const nl = str.indexOf('\n', i);
@@ -335,7 +335,7 @@ function splitTopLevel(str, mode) {
         const next = str[i + 1] ?? '';
         if (next !== '>' && prev !== '>' && prev !== '<' && prev !== '|') { cut(i, 1); continue; }
       }
-      if ((ch === '(' || ch === ')') && !(ch === '(' && (str[i - 1] === '$' || str[i - 1] === '<' || str[i - 1] === '>'))) {
+      if (ch === '(' || ch === ')') {
         cut(i, 1);
         if (scoped) {
           parts.push({ type: ch === '(' ? 'enter' : 'exit' });

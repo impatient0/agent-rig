@@ -48,7 +48,7 @@ const PUSH_FLAGS_WITH_ARG = new Set([
   '--exec',
 ]);
 
-function checkGitPush(segOrTokens, cwd, homeDir = homedir()) {
+function checkGitPush(segOrTokens, cwd, homeDir) {
   const tokens = toTokens(segOrTokens);
   const { bin, rest } = stripWrappers(tokens);
   if (bin !== 'git') return null;
@@ -642,7 +642,7 @@ function isRcloneRemoteSpec(arg) {
  * Compact IaC offline-flag bump-stop for ansible, terraform/tofu/terragrunt, kubectl, helm, and rclone
  * (governed by docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md Decision 4).
  */
-function checkIacRemote(tokens, activeCwd, homeDir = homedir()) {
+function checkIacRemote(tokens, activeCwd, homeDir) {
   const { bin, rest } = stripWrappers(tokens);
   const family =
     bin === 'ansible' || bin === 'ansible-playbook' ? 'ansible'

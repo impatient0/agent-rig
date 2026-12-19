@@ -194,4 +194,22 @@ test('traverseShellCommand scopes (...) subshell cd, expands ~/, tracks pipeline
   );
   assert.equal(completed, false);
   assert.deepEqual(early, ['first', 'second']);
+
+  // Balanced process substitutions `<(...)` / `>(...)` (including nested) must not pop subshell cwdStack
+  const procSubVisited = [];
+  traverseShellCommand(
+    '(cd /rigged && diff <(cat a) <(diff <(cat b) <(cat c)) && tee >(cat d) && ssh user@host ls) && after',
+    '/unrigged',
+    (stage) => {
+      procSubVisited.push({ bin: stage.bin, cwd: stage.cwd });
+      return true;
+    },
+    { homeDir: home },
+  );
+  assert.deepEqual(procSubVisited, [
+    { bin: 'diff', cwd: path.resolve('/rigged') },
+    { bin: 'tee', cwd: path.resolve('/rigged') },
+    { bin: 'ssh', cwd: path.resolve('/rigged') },
+    { bin: 'after', cwd: path.resolve('/unrigged') },
+  ]);
 });

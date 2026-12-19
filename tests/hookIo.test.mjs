@@ -59,26 +59,34 @@ test('parses Claude Code PreToolUse payload and formats hookSpecificOutput envel
 });
 
 test('schema and environment variables never promote harness identity without --harness', () => {
-  const claudeInput = JSON.stringify({
-    hook_event_name: 'PreToolUse',
-    tool_name: 'Edit',
-    tool_input: { file_path: '/tmp/project/src/index.js' },
-  });
-  const claudeParsed = parseHookInput(claudeInput, {
-    argv: [],
-    env: { CLAUDE_PROJECT_DIR: '/tmp/project', CLAUDE_PLUGIN_ROOT: '/tmp/plugin' },
-  });
-  assert.equal(claudeParsed.schema, 'claude');
-  assert.equal(claudeParsed.harness, 'generic');
+  const prevProjectDir = process.env.CLAUDE_PROJECT_DIR;
+  const prevPluginRoot = process.env.CLAUDE_PLUGIN_ROOT;
+  process.env.CLAUDE_PROJECT_DIR = '/tmp/project';
+  process.env.CLAUDE_PLUGIN_ROOT = '/tmp/plugin';
+  try {
+    const claudeInput = JSON.stringify({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/project/src/index.js' },
+    });
+    const claudeParsed = parseHookInput(claudeInput, { argv: [] });
+    assert.equal(claudeParsed.schema, 'claude');
+    assert.equal(claudeParsed.harness, 'generic');
 
-  const agyInput = JSON.stringify({
-    workspacePaths: ['/tmp/project'],
-    toolCall: { name: 'edit_file', args: { Path: '/tmp/project/src/index.js' } },
-  });
-  const agyParsed = parseHookInput(agyInput, { argv: [] });
-  assert.equal(agyParsed.schema, 'antigravity');
-  assert.equal(agyParsed.harness, 'generic');
-  assert.equal(resolveHarness([]), 'generic');
+    const agyInput = JSON.stringify({
+      workspacePaths: ['/tmp/project'],
+      toolCall: { name: 'edit_file', args: { Path: '/tmp/project/src/index.js' } },
+    });
+    const agyParsed = parseHookInput(agyInput, { argv: [] });
+    assert.equal(agyParsed.schema, 'antigravity');
+    assert.equal(agyParsed.harness, 'generic');
+    assert.equal(resolveHarness([]), 'generic');
+  } finally {
+    if (prevProjectDir === undefined) delete process.env.CLAUDE_PROJECT_DIR;
+    else process.env.CLAUDE_PROJECT_DIR = prevProjectDir;
+    if (prevPluginRoot === undefined) delete process.env.CLAUDE_PLUGIN_ROOT;
+    else process.env.CLAUDE_PLUGIN_ROOT = prevPluginRoot;
+  }
 });
 
 test('normalizes Antigravity and Claude Code read and search tool arguments', () => {

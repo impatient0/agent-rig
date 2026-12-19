@@ -838,10 +838,20 @@ export function writeHydratedFile(
     distribution,
     ...rest,
   });
+  const expectedBuf = Buffer.from(hydrated, 'utf8');
+  try {
+    const destStat = lstatSync(destPath);
+    if (destStat.isFile() && !destStat.isSymbolicLink() && readFileSync(destPath).equals(expectedBuf)) {
+      return false;
+    }
+  } catch {
+    // Destination missing or unreadable; proceed to write.
+  }
   mkdirSync(path.dirname(destPath), { recursive: true });
   if (isSymlink(destPath)) rmSync(destPath, { recursive: true, force: true });
   writeFileSync(destPath, hydrated, 'utf8');
   if (executable) chmodSync(destPath, 0o755);
+  return true;
 }
 
 export function buildManagedAgentsBlock(
@@ -903,7 +913,7 @@ export function copyOrHydrateDir(
   srcDir,
   destDir,
   resolvedProfile,
-  { hydrated = [], isGlobal = false, harness = null, isDotHarness = false } = {},
+  { hydrated = [], skipped = [], isGlobal = false, harness = null, isDotHarness = false } = {},
 ) {
   if (!existsSync(srcDir)) return;
   try {
@@ -924,13 +934,16 @@ export function copyOrHydrateDir(
       continue;
     }
     if (stat.isDirectory()) {
-      copyOrHydrateDir(srcEntry, destEntry, resolvedProfile, { hydrated, isGlobal, harness, isDotHarness });
+      copyOrHydrateDir(srcEntry, destEntry, resolvedProfile, { hydrated, skipped, isGlobal, harness, isDotHarness });
     } else if (stat.isFile()) {
       if (srcEntry.endsWith('.md')) {
-        writeHydratedFile(srcEntry, destEntry, resolvedProfile, { isGlobal, harness, isDotHarness });
-        hydrated.push(destEntry);
+        if (writeHydratedFile(srcEntry, destEntry, resolvedProfile, { isGlobal, harness, isDotHarness })) {
+          hydrated.push(destEntry);
+        } else {
+          skipped.push(destEntry);
+        }
       } else {
-        copyFileSafe(srcEntry, destEntry, { force: true, copied: hydrated });
+        copyFileSafe(srcEntry, destEntry, { force: true, copied: hydrated, skipped });
       }
     }
   }
@@ -1369,7 +1382,7 @@ function installForAntigravity(homeDir, { force = false, hydrated = [], linked =
   mkdirSync(skillsDestDir, { recursive: true });
   const rigSkills = listSkills(skillsSrcDir);
   for (const skill of rigSkills) {
-    copyOrHydrateDir(path.join(skillsSrcDir, skill), path.join(skillsDestDir, skill), resolvedProfile, { hydrated, isGlobal: true, harness: 'antigravity' });
+    copyOrHydrateDir(path.join(skillsSrcDir, skill), path.join(skillsDestDir, skill), resolvedProfile, { hydrated, skipped, isGlobal: true, harness: 'antigravity' });
   }
   pruneMissingRigEntries(skillsDestDir, rigSkills, { pruned });
 
@@ -1389,10 +1402,13 @@ function installForAntigravity(homeDir, { force = false, hydrated = [], linked =
       }
       if (!stat.isFile()) continue;
       if (agent.endsWith('.md')) {
-        writeHydratedFile(src, dest, resolvedProfile, { isGlobal: true, harness: 'antigravity' });
-        hydrated.push(dest);
+        if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: true, harness: 'antigravity' })) {
+          hydrated.push(dest);
+        } else {
+          skipped.push(dest);
+        }
       } else {
-        copyFileSafe(src, dest, { force: true, copied: hydrated });
+        copyFileSafe(src, dest, { force: true, copied: hydrated, skipped });
       }
     }
   }
@@ -1433,7 +1449,7 @@ function installForClaude(homeDir, { force = false, hydrated = [], linked = [], 
 
   const skillsDir = path.join(rigRoot, 'skills');
   for (const skill of listSkills(skillsDir)) {
-    copyOrHydrateDir(path.join(skillsDir, skill), path.join(claudeDir, 'skills', skill), resolvedProfile, { hydrated, isGlobal: true, harness: 'claude' });
+    copyOrHydrateDir(path.join(skillsDir, skill), path.join(claudeDir, 'skills', skill), resolvedProfile, { hydrated, skipped, isGlobal: true, harness: 'claude' });
   }
 
   const agentsDir = path.join(rigRoot, 'agents');
@@ -1450,10 +1466,13 @@ function installForClaude(homeDir, { force = false, hydrated = [], linked = [], 
       }
       if (!stat.isFile()) continue;
       if (agent.endsWith('.md')) {
-        writeHydratedFile(src, dest, resolvedProfile, { isGlobal: true, harness: 'claude' });
-        hydrated.push(dest);
+        if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: true, harness: 'claude' })) {
+          hydrated.push(dest);
+        } else {
+          skipped.push(dest);
+        }
       } else {
-        copyFileSafe(src, dest, { force: true, copied: hydrated });
+        copyFileSafe(src, dest, { force: true, copied: hydrated, skipped });
       }
     }
   }
@@ -1551,7 +1570,7 @@ function installForCodex(homeDir, { force = false, hydrated = [], skipped = [], 
   const resolvedProfile = resolveProfile('codex', { rigRoot, homeDir });
   const skillsDir = path.join(rigRoot, 'skills');
   for (const skill of listSkills(skillsDir)) {
-    copyOrHydrateDir(path.join(skillsDir, skill), path.join(codexDir, 'skills', skill), resolvedProfile, { hydrated, isGlobal: true, harness: 'codex' });
+    copyOrHydrateDir(path.join(skillsDir, skill), path.join(codexDir, 'skills', skill), resolvedProfile, { hydrated, skipped, isGlobal: true, harness: 'codex' });
   }
   const codexAgentsMd = path.join(codexDir, 'AGENTS.md');
   if (existsSync(codexAgentsMd)) {
@@ -1587,7 +1606,7 @@ function installForCursor(homeDir, { force = false, hydrated = [], skipped = [],
   const resolvedProfile = resolveProfile('cursor', { rigRoot, homeDir });
   const skillsDir = path.join(rigRoot, 'skills');
   for (const skill of listSkills(skillsDir)) {
-    copyOrHydrateDir(path.join(skillsDir, skill), path.join(cursorDir, 'skills', skill), resolvedProfile, { hydrated, isGlobal: true, harness: 'cursor' });
+    copyOrHydrateDir(path.join(skillsDir, skill), path.join(cursorDir, 'skills', skill), resolvedProfile, { hydrated, skipped, isGlobal: true, harness: 'cursor' });
   }
   const cursorAgentsMd = path.join(cursorDir, 'rules', 'AGENTS.md');
   if (existsSync(cursorAgentsMd)) {
@@ -2431,6 +2450,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
         for (const skill of validSkills) {
           copyOrHydrateDir(path.join(skillsDir, skill), path.join(dotDir, 'skills', skill), resolvedProfile, {
             hydrated: copied,
+            skipped,
             isGlobal: false,
             harness: tHarness,
             isDotHarness: true,
@@ -2450,8 +2470,11 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
             }
             if (!stat.isFile()) continue;
             if (agent.endsWith('.md')) {
-              writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true });
-              copied.push(dest);
+              if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true })) {
+                copied.push(dest);
+              } else {
+                skipped.push(dest);
+              }
             } else {
               copyFileSafe(src, dest, { force: true, copied, skipped });
             }
@@ -2470,8 +2493,11 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
             }
             if (!stat.isFile()) continue;
             if (rule.endsWith('.md')) {
-              writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true });
-              copied.push(dest);
+              if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true })) {
+                copied.push(dest);
+              } else {
+                skipped.push(dest);
+              }
             } else {
               copyFileSafe(src, dest, { force: true, copied, skipped });
             }
@@ -2510,6 +2536,7 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       for (const skill of validSkills) {
         copyOrHydrateDir(path.join(skillsDir, skill), path.join(dir, 'skills', skill), resolvedProfile, {
           hydrated: copied,
+          skipped,
           isGlobal: false,
           harness: tHarness,
         });
@@ -2528,8 +2555,11 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
           }
           if (!stat.isFile()) continue;
           if (agent.endsWith('.md')) {
-            writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness });
-            copied.push(dest);
+            if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness })) {
+              copied.push(dest);
+            } else {
+              skipped.push(dest);
+            }
           } else {
             copyFileSafe(src, dest, { force: true, copied, skipped });
           }
@@ -2548,8 +2578,11 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
           }
           if (!stat.isFile()) continue;
           if (rule.endsWith('.md')) {
-            writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness });
-            copied.push(dest);
+            if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness })) {
+              copied.push(dest);
+            } else {
+              skipped.push(dest);
+            }
           } else {
             copyFileSafe(src, dest, { force: true, copied, skipped });
           }
@@ -2660,15 +2693,15 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
           );
           if (commitRes.status === 0) {
             const headSha = spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-            return { dir, copied, removed, attachRes, committed: true, commitSha: headSha };
+            return { dir, copied, skipped, removed, attachRes, committed: true, commitSha: headSha };
           }
-          return { dir, copied, removed, attachRes, committed: false, commitSha: null, commitError: commitRes.stderr };
+          return { dir, copied, skipped, removed, attachRes, committed: false, commitSha: null, commitError: commitRes.stderr };
         }
       }
     }
   }
 
-  return { dir, copied, removed, attachRes, committed: false, commitSha: null };
+  return { dir, copied, skipped, removed, attachRes, committed: false, commitSha: null };
 }
 
 export function updateRig({
@@ -3446,6 +3479,7 @@ export function initRepo(
       for (const skill of listSkills(skillsDir)) {
         copyOrHydrateDir(path.join(skillsDir, skill), path.join(dotDir, 'skills', skill), resolvedProfile, {
           hydrated: copied,
+          skipped,
           isGlobal: false,
           harness: tHarness,
           isDotHarness: true,
@@ -3465,8 +3499,11 @@ export function initRepo(
           }
           if (!stat.isFile()) continue;
           if (agent.endsWith('.md')) {
-            writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true });
-            copied.push(dest);
+            if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true })) {
+              copied.push(dest);
+            } else {
+              skipped.push(dest);
+            }
           } else {
             copyFileSafe(src, dest, { force: true, copied, skipped });
           }
@@ -3486,8 +3523,11 @@ export function initRepo(
           }
           if (!stat.isFile()) continue;
           if (rule.endsWith('.md')) {
-            writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true });
-            copied.push(dest);
+            if (writeHydratedFile(src, dest, resolvedProfile, { isGlobal: false, harness: tHarness, isDotHarness: true })) {
+              copied.push(dest);
+            } else {
+              skipped.push(dest);
+            }
           } else {
             copyFileSafe(src, dest, { force: true, copied, skipped });
           }

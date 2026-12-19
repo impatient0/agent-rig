@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, symlinkSync, rmSync, readdirSync, copyFileSync, chmodSync, readlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, symlinkSync, rmSync, readdirSync, copyFileSync, chmodSync, readlinkSync, statSync, utimesSync } from 'node:fs';
 import { reflowMarkdown } from '../scripts/reflow-docs.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -3337,6 +3337,135 @@ test('initRepo forwards explicit homeDir to resolveProfile and normalizes null/o
     rmSync(omittedRepo, { recursive: true, force: true });
     rmSync(nullRepo, { recursive: true, force: true });
     rmSync(falseRepo, { recursive: true, force: true });
+  }
+});
+
+test('updateRepo skips unchanged hydrated Markdown files across dot-harness and legacy root layouts and rewrites missing, modified, or symlinked ones', () => {
+  const dotRepo = mkdtempSync(path.join(tmpdir(), 'rig-hydrated-skip-dot-'));
+  const legacyRepo = mkdtempSync(path.join(tmpdir(), 'rig-hydrated-skip-legacy-'));
+  const targetDir = mkdtempSync(path.join(tmpdir(), 'rig-hydrated-skip-sym-'));
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-hydrated-skip-home-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const listMdFiles = (rootDir) => {
+    const found = [];
+    for (const entry of readdirSync(rootDir)) {
+      const full = path.join(rootDir, entry);
+      const st = lstatSync(full);
+      if (st.isDirectory()) found.push(...listMdFiles(full));
+      else if (entry.endsWith('.md')) found.push(full);
+    }
+    return found.sort();
+  };
+  const oldTime = new Date('2020-01-01T00:00:00.000Z');
+
+  try {
+    // 1. Dot-harness (.claude/) self-contained repository
+    git(dotRepo, 'init', '-q', '-b', 'main');
+    git(dotRepo, 'config', 'user.email', 'test@example.com');
+    git(dotRepo, 'config', 'user.name', 'Test');
+    initRepo(dotRepo, { selfContained: true, worktrees: false, harness: 'claude', homeDir: fakeHome });
+    git(dotRepo, 'add', '-A');
+    git(dotRepo, 'commit', '-qm', 'chore: init self-contained claude repo');
+
+    const dotMdFiles = [
+      ...listMdFiles(path.join(dotRepo, '.claude/skills')),
+      ...listMdFiles(path.join(dotRepo, '.claude/agents')),
+      ...listMdFiles(path.join(dotRepo, '.claude/rules')),
+    ].sort();
+    assert.ok(dotMdFiles.length >= 3);
+
+    for (const f of dotMdFiles) utimesSync(f, oldTime, oldTime);
+
+    const noopRes = updateRepo(dotRepo, { harness: 'claude', autoCommit: false, homeDir: fakeHome });
+    for (const f of dotMdFiles) {
+      assert.ok(noopRes.skipped.includes(f), `expected unchanged hydrated file in skipped: ${f}`);
+      assert.equal(noopRes.copied.includes(f), false, `expected unchanged hydrated file absent from copied: ${f}`);
+      assert.equal(lstatSync(f).mtimeMs, oldTime.getTime(), `expected unchanged hydrated file not rewritten: ${f}`);
+    }
+
+    // initRepo with force: true also skips already-identical hydrated Markdown files
+    const forceInitRes = initRepo(dotRepo, { selfContained: true, worktrees: false, harness: 'claude', force: true, homeDir: fakeHome });
+    for (const f of dotMdFiles) {
+      assert.ok(forceInitRes.skipped.includes(f), `expected unchanged hydrated file in initRepo skipped: ${f}`);
+      assert.equal(forceInitRes.copied.includes(f), false, `expected unchanged hydrated file absent from initRepo copied: ${f}`);
+      assert.equal(lstatSync(f).mtimeMs, oldTime.getTime(), `expected unchanged hydrated file not rewritten by initRepo: ${f}`);
+    }
+
+    // Mutate one skill, delete one agent, and replace one rule with a symlink to identical content
+    const modifiedSkill = path.join(dotRepo, '.claude/skills/dispatch/SKILL.md');
+    const missingAgent = path.join(dotRepo, '.claude/agents/worker.md');
+    const symlinkedRule = path.join(dotRepo, '.claude/rules/ui-change-gate.md');
+    const identicalRuleCopy = path.join(targetDir, 'ui-change-gate.md');
+    writeFileSync(identicalRuleCopy, readFileSync(symlinkedRule));
+    writeFileSync(modifiedSkill, '# stale dispatch skill\n', 'utf8');
+    rmSync(missingAgent, { force: true });
+    rmSync(symlinkedRule, { force: true });
+    symlinkSync(identicalRuleCopy, symlinkedRule);
+
+    const dirtyDotFiles = new Set([modifiedSkill, missingAgent, symlinkedRule]);
+    const repairRes = updateRepo(dotRepo, { harness: 'claude', autoCommit: false, homeDir: fakeHome });
+    for (const f of dotMdFiles) {
+      if (dirtyDotFiles.has(f)) {
+        assert.ok(repairRes.copied.includes(f), `expected changed/missing/symlinked file in copied: ${f}`);
+        assert.equal(repairRes.skipped.includes(f), false, `expected changed/missing/symlinked file absent from skipped: ${f}`);
+      } else {
+        assert.ok(repairRes.skipped.includes(f), `expected untouched hydrated file in skipped: ${f}`);
+        assert.equal(repairRes.copied.includes(f), false, `expected untouched hydrated file absent from copied: ${f}`);
+        assert.equal(lstatSync(f).mtimeMs, oldTime.getTime(), `expected untouched hydrated file not rewritten: ${f}`);
+      }
+    }
+    assert.doesNotMatch(readFileSync(modifiedSkill, 'utf8'), /stale dispatch skill/);
+    assert.ok(existsSync(missingAgent));
+    assert.equal(lstatSync(symlinkedRule).isSymbolicLink(), false);
+    assert.equal(checkRepoPendingUpdates(dotRepo, { harness: 'claude', homeDir: fakeHome }).hasPendingUpdates, false);
+
+    // 2. Legacy root skills/ / agents/ / rules/ self-contained repository
+    git(legacyRepo, 'init', '-q', '-b', 'main');
+    git(legacyRepo, 'config', 'user.email', 'test@example.com');
+    git(legacyRepo, 'config', 'user.name', 'Test');
+    mkdirSync(path.join(legacyRepo, 'skills/dispatch'), { recursive: true });
+    writeFileSync(path.join(legacyRepo, 'skills/dispatch/SKILL.md'), '# seed\n', 'utf8');
+
+    updateRepo(legacyRepo, { autoCommit: false, homeDir: fakeHome });
+    const legacyMdFiles = [
+      ...listMdFiles(path.join(legacyRepo, 'skills')),
+      ...listMdFiles(path.join(legacyRepo, 'agents')),
+      ...listMdFiles(path.join(legacyRepo, 'rules')),
+    ].sort();
+    assert.ok(legacyMdFiles.length >= 3);
+    for (const f of legacyMdFiles) utimesSync(f, oldTime, oldTime);
+
+    const legacyNoop = updateRepo(legacyRepo, { autoCommit: false, homeDir: fakeHome });
+    for (const f of legacyMdFiles) {
+      assert.ok(legacyNoop.skipped.includes(f), `expected unchanged legacy hydrated file in skipped: ${f}`);
+      assert.equal(legacyNoop.copied.includes(f), false, `expected unchanged legacy hydrated file absent from copied: ${f}`);
+      assert.equal(lstatSync(f).mtimeMs, oldTime.getTime(), `expected unchanged legacy hydrated file not rewritten: ${f}`);
+    }
+
+    const legacyModifiedSkill = path.join(legacyRepo, 'skills/dispatch/SKILL.md');
+    const legacyMissingRule = path.join(legacyRepo, 'rules/ui-change-gate.md');
+    writeFileSync(legacyModifiedSkill, '# stale legacy skill\n', 'utf8');
+    rmSync(legacyMissingRule, { force: true });
+
+    const legacyDirty = new Set([legacyModifiedSkill, legacyMissingRule]);
+    const legacyRepair = updateRepo(legacyRepo, { autoCommit: false, homeDir: fakeHome });
+    for (const f of legacyMdFiles) {
+      if (legacyDirty.has(f)) {
+        assert.ok(legacyRepair.copied.includes(f), `expected changed/missing legacy file in copied: ${f}`);
+        assert.equal(legacyRepair.skipped.includes(f), false, `expected changed/missing legacy file absent from skipped: ${f}`);
+      } else {
+        assert.ok(legacyRepair.skipped.includes(f), `expected untouched legacy file in skipped: ${f}`);
+        assert.equal(legacyRepair.copied.includes(f), false, `expected untouched legacy file absent from copied: ${f}`);
+        assert.equal(lstatSync(f).mtimeMs, oldTime.getTime(), `expected untouched legacy file not rewritten: ${f}`);
+      }
+    }
+    assert.doesNotMatch(readFileSync(legacyModifiedSkill, 'utf8'), /stale legacy skill/);
+    assert.ok(existsSync(legacyMissingRule));
+  } finally {
+    rmSync(dotRepo, { recursive: true, force: true });
+    rmSync(legacyRepo, { recursive: true, force: true });
+    rmSync(targetDir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 

@@ -14,34 +14,6 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
-- **Centralize `hook-io.mjs` rigged-repo and git-root helpers across `bin/rig.mjs` and `guard-main-checkout-edits.mjs` and remove duplicate `.rig/hooks/hook-io.mjs` vendoring:**
-  Contrary to [`docs/adr/0004-strict-unrigged-repository-isolation.md`](adr/0004-strict-unrigged-repository-isolation.md) Decision 2, `bin/rig.mjs` (`lines 64–116, 1894, 2248, 3066–3073, 3732–3739, 4004–4011`) and `hooks/guard-main-checkout-edits.mjs` (`lines 133–150`) duplicate `isRigHooksPath`, `isWorktreeRiggedRepo`, `isRiggedRepo`, and `resolveGitRoots` instead of importing them from `hooks/lib/hook-io.mjs`, and `bin/rig.mjs` (`lines 1722, 2366, 3598`) vendors an unused duplicate copy to `.rig/hooks/hook-io.mjs` while `initRepo` and `updateRepo` hardcode individual `copyFileSafe` calls instead of iterating `VENDORED_RIG_FILES`.
-  Import canonical repository-state and git-root helpers from `hooks/lib/hook-io.mjs` across `bin/rig.mjs` and `hooks/guard-main-checkout-edits.mjs`, remove `.rig/hooks/hook-io.mjs` from `VENDORED_RIG_FILES`, drive `initRepo`/`updateRepo` `.rig/` asset copying from `VENDORED_RIG_FILES`, and update manual `.rig/bin/rig.mjs` test fixtures in `tests/gitHooks.test.mjs` to include `.rig/hooks/lib/hook-io.mjs`.
-  Gear / Wave:
-  Gear 2, Wave 2 (sequence after Wave 1 `Do next` slices).
-  Core files: `bin/rig.mjs`, `hooks/lib/hook-io.mjs`, `hooks/guard-main-checkout-edits.mjs`, `tests/gitHooks.test.mjs`, `tests/cli.test.mjs`.
-  Verification: `npm test && node bin/rig.mjs status`.
-
-- **Remove in-repo compatibility shims, dead aliases, and test-only production exports/defaults across `bin/`, `hooks/`, and `scripts/`:**
-  Per [`rules/AGENTS.md`](../rules/AGENTS.md) Epistemic Hygiene and [`rules/contract-change-gate.md`](../rules/contract-change-gate.md), remove unreferenced or test-only production shims and update all in-repo test callers directly:
-  delete `configFilePath` (`bin/rig.mjs:258–272`), `installGlobal` / `install-global` (`bin/rig.mjs:1689, 4416`), deleted `models.json`/`rig-config.default.json` fallbacks in `loadCatalog` (`bin/rig.mjs:224, 232–246`), `.rig.local.json` fallback in `detectRepoHarness` (`bin/rig.mjs:206–215`), polymorphic argument shims in `hydrateText` (`bin/rig.mjs:725–728`) and `hydrateAntigravityHooksJson` (`bin/rig.mjs:1193–1194`), dead `detectedOnly` branch in `installRig` (`bin/rig.mjs:1622–1623`), unused parameters and removed global [`rules/AGENTS.md`](../rules/AGENTS.md) candidates in `buildManagedAgentsBlock` (`bin/rig.mjs:849–857`), test-only re-exports in `bin/rig.mjs` (`lines 49–56, 122–129`), `hooks/guard-main-checkout-edits.mjs` (`line 20`), and `scripts/build-agensi.mjs` (`lines 30–32, 49`), test-only wrappers `checkCommand`/`toTokens` (`hooks/guard-remote-mutation.mjs:25–27, 876–881`), `isPathDenied`/`policy.rules` (`hooks/lib/deny-policy.mjs:308, 412–414`), `maskQuotes`/`splitSegments`/`segOrTokens` branches (`hooks/lib/shell-parser.mjs:46–48, 225, 238, 362–364`), dead `targetCollectionRel` and unused defaults in `scripts/check-doc-links.mjs` (`lines 180, 323–329, 632`), and test-only defaulted `cwd`/`harness` parameters on `checkEditTarget`, `existingAncestor`, and `isDenyPolicyFile`.
-  Gear / Wave:
-  Gear 1, Wave 2 (sequence after Slice 4 due to multi-test fan-out across `tests/guard-remote-mutation.test.mjs`, `tests/denyPolicy.test.mjs`, and `tests/guard-main-checkout-edits.test.mjs`).
-  Core files: `bin/rig.mjs`, `hooks/guard-remote-mutation.mjs`, `hooks/guard-main-checkout-edits.mjs`, `hooks/lib/deny-policy.mjs`, `hooks/lib/shell-parser.mjs`, `hooks/lib/hook-io.mjs`, `scripts/check-doc-links.mjs`, `scripts/build-agensi.mjs`, `tests/cli.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-main-checkout-edits.test.mjs`, `tests/denyPolicy.test.mjs`, `tests/shellParser.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`, `tests/docsIndexCollectionsAndDescriptions.test.mjs`.
-  Verification: `npm test`.
-
-- **Add mechanical architecture, export-reachability, `lstatSync`, and hook-manifest guardrail test suite (`architectureGuardrails.test.mjs` under `tests/`):**
-  Add a permanent guardrail test suite (`architectureGuardrails.test.mjs` under `tests/`) asserting:
-  every exported symbol across `bin/`, `hooks/`, and `scripts/` (outside an explicit minimal CLI/library entrypoint allowlist) has at least one non-test production reference;
-  zero production files call `.isSymbolicLink()` on a `statSync(...)` result;
-  every `VENDORED_RIG_FILES` destination is referenced in production and every tool name special-cased in `hooks/lib/hook-io.mjs` is registered in `hooks.json` or `hooks/claude-hooks.json`;
-  every `hooks/guard-*.mjs` script has stdin-to-stdout subprocess coverage for both registered harness schemas;
-  and `TARGET_SKILLS` plus an explicit `RIG_ONLY_SKILLS` set in `scripts/build-agensi.mjs` partition 100% of `skills/` directories.
-  Gear / Wave:
-  Gear 2, Wave 3 (sequence after Wave 2 shim removal).
-  Core files: `tests/`, `scripts/build-agensi.mjs`.
-  Verification: `npm test`.
-
 - **Harden remaining edge cases in `scripts/build-agensi.mjs`, `scripts/check-doc-links.mjs`, and `scripts/reflow-docs.mjs`:**
   In `scripts/build-agensi.mjs`, `verifySkillPackage` (`line 523`) calls `existsSync(skillMdPath)` before `lstatSync` (misreporting a dangling `SKILL.md` symlink as `Missing SKILL.md`), `createZipArchive` (`line 175`) and `verifySkillPackage` (`line 541`) skip dot-prefixed entries before checking symlinks, and `buildAgensiSkills` (`line 681`) resolves relative `outDir` against `rigRoot` instead of `process.cwd()`.
   In `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs`, `extractManagedAgentsBlock` (`line 39`) and `extractManagedDocsBlock` (`line 334`) still use substring `indexOf` instead of standalone-line marker matching, `parseDocFrontmatter` (`line 64`) does not strip trailing inline YAML `# comment` suffixes on unquoted booleans, the code-comment scan gate (`scripts/check-doc-links.mjs:856`) matches `*` inside non-comment glob strings in `codeRoots`, and both linters recognize only backtick fences rather than CommonMark tilde (`~~~`) fences.

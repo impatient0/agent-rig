@@ -23,7 +23,7 @@ code branches must land on `main` via [`skills/merge-to-main/SKILL.md`](../merge
 
 ---
 
-## Step 1 — Resolve Target Scope, Gear & Parallel-Session Safety
+## Step 1 — Resolve Target Scope, Session Sizing, Gear & Parallel-Session Safety
 
 Determine exactly what is being handed off before touching files or drafting the prompt:
 
@@ -32,10 +32,17 @@ Determine exactly what is being handed off before touching files or drafting the
      Scan the current session and [`docs/backlog.md`](../../docs/backlog.md) (`Do next` / `Ready, unblocked`) to identify every settled (`Open Decisions = 0`), unimplemented slice from this session, and select **Gear 1 (Interactive Pairing)** or **Gear 2 ([`skills/dispatch/SKILL.md`](../dispatch/SKILL.md))** using the structural criteria in [`skills/ground/SKILL.md`](../ground/SKILL.md).
    - **Scoped `/handoff <target> [Gear 1 | Gear 2]`:**
      Restrict the handoff strictly to the slice(s), sibling repository, and/or Gear override specified by the user.
-2. **Parallel-session conflict check (when the current session continues working in the same repository):**
+2. **Session sizing & sequential-first default:**
+   - **Gear 2 sessions:**
+     Default to **1 unified Gear 2 session** covering up to **~6–7 Gear 2 slices** across sequential/parallel waves (up to 3 concurrent Workers per wave with serialized merging inside one orchestrator, avoiding cross-session `.git/MERGE_HEAD` contention and stale boundary drift).
+     Split Gear 2 work into multiple sessions only when approved slices exceed ~7, and default to **sequential** execution across sessions unless the user explicitly opts into concurrent same-repo sessions.
+   - **Gear 1 sessions:**
+     Cap Gear 1 handoffs at **1–2 slices per session** so main-session context stays crisp.
+3. **Parallel-session conflict check (only when two sessions will run concurrently in the same repository):**
    - Verify that the handed-off slice(s) have no functional dependency or structural/code-motion conflict with the work staying in this session;
      if a conflict or dependency exists, halt and flag it to the user before emitting the prompt.
-   - Record a concrete **Concurrent-Session Boundary** for `Explicitly Ruled Out / Do Not` naming the active parallel slice(s)/paths so the spawned session does not modify overlapping files or prune unrelated items in [`docs/backlog.md`](../../docs/backlog.md).
+   - Record a concrete **Concurrent-Session Boundary** with an explicit **release condition** (for example, *"Active only while sibling branch/worktree exists or `<sibling-commit-or-slice>` has not landed on `main`; verify `git log <anchor>..HEAD` and `git worktree list` at startup and lift automatically once landed"*) so later sessions never obey an obsolete boundary after the sibling merges.
+   - In multi-session sequential chains, note explicitly that live `main`, committed [`docs/backlog.md`](../../docs/backlog.md), and `docs/adr/` supersede stale handoff prose if earlier sessions evolved allowlists or helpers.
 
 ---
 
@@ -63,19 +70,29 @@ Obey three strict authoring rules:
   Never paste implementation code blocks, shell script bodies, line-by-line edit instructions, or multi-paragraph restatements of ADR prose already committed in the repository.
 - **Freshness & scope-lock opener:**
   Open every prompt with the exact committed `<sha>` and an explicit instruction to verify `git rev-parse --short HEAD` and clean tree status, treat `Open Decisions = 0` as already settled in the cited docs, and skip re-grounding or broad codebase exploration.
-- **Scannable human gates & explicit negative constraints:**
-  Isolate any pre-authorized UI or contract gates ([`rules/ui-change-gate.md`](../../rules/ui-change-gate.md), [`rules/contract-change-gate.md`](../../rules/contract-change-gate.md)) in a dedicated `Pre-Authorized Gates` block citing the governing ADR/spec (or `None`), and include a compact `Explicitly Ruled Out / Do Not` block (2–5 bullets) citing rejected alternatives in `docs/adr/` plus tactical or concurrent-session boundaries.
+- **Scannable human gates, strict provenance, & explicit negative constraints:**
+  Isolate any pre-authorized UI or contract gates ([`rules/ui-change-gate.md`](../../rules/ui-change-gate.md), [`rules/contract-change-gate.md`](../../rules/contract-change-gate.md)) in a dedicated `Pre-Authorized Gates` block citing the governing ADR/spec (or `None`), and include a compact `Explicitly Ruled Out / Do Not` block (2–5 bullets) citing rejected alternatives in `docs/adr/` plus tactical or concurrent-session boundaries. **Pre-Authorization Provenance & ADR-Check Rule:**
+  list a gate or surface change under `Pre-Authorized Gates` **only** when the user explicitly approved it in this session or an existing ADR already mandates it with zero contradiction across live `docs/adr/`;
+  never unilaterally pre-authorize an ambiguous choice (such as removing vs. documenting CLI flags), and explicitly disclose any Gear reclassification compared to the prior audit or grounding report inside `### Handoff Audit`.
 
 ### Shape A — Same-Repo Gear 2 (`dispatch`)
 
 Use when handing off one or more autonomous-eligible slices for [`skills/dispatch/SKILL.md`](../dispatch/SKILL.md):
 - Direct `/dispatch` kickoff naming the exact slice count/titles in [`docs/backlog.md`](../../docs/backlog.md), anchor `main` `<sha>`, and governing ADR path(s).
 - **Planned Waves:**
-  Group slices into parallel waves (up to 3 concurrent Workers) vs. sequential waves with exact slice IDs/titles and Core files.
+  Group up to ~6–7 slices into parallel waves (up to 3 concurrent Workers) vs. sequential waves with exact slice IDs/titles and Core files.
+- **Execution Cadence:**
+  - **`Green-Light Auto-Advance`** (default for grounded `Open Decisions = 0` cleanup or feature plans):
+    auto-merge via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) and auto-advance to the next planned wave without pausing whenever every slice in the wave passes with `VERDICT: PASS`, `Unmandated-call: none` on every commit, zero Stop Triggers, zero `live` regressions, and no live-ops smoke gate;
+    **hard-pause before `/merge-to-main`** immediately on any non-`none` `Unmandated-call:`, Stop Trigger, live-ops gate, or `live` regression;
+    on the context circuit breaker (`~250k` tokens or `>= 2` heavy detours), finish landing the current verified wave cleanly on `main` and offer `/handoff` for remaining waves.
+  - **`Wave-by-Wave Manual`**: pause after each wave's Cold Verifier stamp to present attribution and obtain explicit `/merge-to-main` approval (recommended for high-risk, security, or infrastructure plans).
+- **Live-Ops / Smoke Gate:**
+  Specify `None`, or the exact operator command or runtime verification required before `/wrap-up` (for example, dry-run Ansible `check` or live service execution).
 - **Pre-Authorized Gates & Brief Directives:**
-  List cleared UI/contract gates with ADR citations, any authorized wide caller fan-out beyond a Worker's default file cap (zero compatibility shims), non-blocking operational/deployment notes, and the expected wave merge/pause cadence (`/merge-to-main` + attribution report pause before the next wave).
+  List only provenanced, ADR-checked UI/contract clearances, any authorized wide caller fan-out beyond a Worker's default file cap (zero compatibility shims), and non-blocking operational/deployment notes.
 - **Explicitly Ruled Out / Do Not:**
-  Compact bullets citing rejected alternatives in `docs/adr/`, out-of-scope deferred items, and any concurrent-session boundary.
+  Compact bullets citing rejected alternatives in `docs/adr/`, out-of-scope deferred items, and any concurrent-session boundary with its explicit release condition.
 
 ### Shape B — Same-Repo Gear 1 (Interactive Pairing)
 
@@ -117,23 +134,31 @@ Render `### Handoff Audit` as native Markdown (not inside a code fence) so the U
   `<short-sha>` (`main` clean)
 - **Docs Flushed on `main`:**
   None (already committed at `<short-sha>`) | `<commit-sha>` (`docs/adr/...`, [`docs/backlog.md`](../../docs/backlog.md))
+- **Execution Cadence:**
+  `Green-Light Auto-Advance` | `Wave-by-Wave Manual` | `Interactive Pairing (Gear 1)`
+- **Live-Ops / Smoke Gate:**
+  None | `<exact operator dry-run or live smoke check required before /wrap-up>`
 - **Pre-Authorized Gates:**
-  None | `<concise list of cleared UI/contract gates with ADR citations>`
+  None | `<concise list of explicitly approved or ADR-mandated UI/contract gates with citations; note any Gear reclassification vs. prior report>`
 - **Concurrent-Session Boundary:**
-  None | `<active parallel scope staying in this session>`
+  None | `<active parallel scope + explicit release condition>`
 
-Review the pre-authorized gates and `Explicitly Ruled Out / Do Not` bullets below before pasting into the fresh session.
+Review the pre-authorized gates, cadence, and `Explicitly Ruled Out / Do Not` bullets below before pasting into the fresh session.
 
 ```markdown
-First verify `git rev-parse --short HEAD` matches `<short-sha>` and `git status --short` is clean (if `main` has moved, inspect `git log <short-sha>..HEAD` before acting).
+First verify `git rev-parse --short HEAD` matches `<short-sha>` and `git status --short` is clean (if `main` has moved, inspect `git log <short-sha>..HEAD` before acting; live `main`, `docs/backlog.md`, and `docs/adr/` supersede any stale detail in this prompt).
 `Open Decisions = 0` is already settled in the cited docs — skip re-grounding and broad codebase exploration.
 
 <Mode-specific kickoff: `/dispatch` + Planned Waves (Gear 2), OR Gear 1 worktree + Tiered Read-First Foundations + Scope & Verification, OR Cross-Repo canonical spec `<path>` at `<sha>` + Contract Deltas & Invariants + Verification>
 
+### Execution Cadence & Live-Ops Gate
+- **Cadence:** `Green-Light Auto-Advance` (auto-merge and advance waves only when `VERDICT: PASS` + `Unmandated-call: none` + `0` Stop Triggers + zero `live` regressions + no live-ops gate; hard-pause before merging on any non-`none` `Unmandated-call:`, Stop Trigger, live-ops gate, or `live` regression; on the `250k`-token / `>= 2`-detour context circuit breaker, finish landing the current verified wave on `main` and offer `/handoff` for remaining waves) | `Wave-by-Wave Manual` | `Interactive Pairing (Gear 1)`
+- **Live-Ops / Smoke Gate:** <None, OR exact operator verification required before `/wrap-up`>
+
 ### Pre-Authorized Gates & Brief Directives
-- <None, OR explicit UI/contract clearances citing ADR sections, wide caller fan-out authorization, and wave/review cadence>
+- <None, OR explicitly approved / ADR-checked UI and contract clearances plus authorized wide caller fan-out>
 
 ### Explicitly Ruled Out / Do Not
 - <Rejected alternative or negative constraint — citing `docs/adr/<file>.md` where durable>
-- <Tactical scope bound or concurrent-session boundary, if applicable>
+- <Tactical scope bound or concurrent-session boundary with explicit release condition, if applicable>
 ```

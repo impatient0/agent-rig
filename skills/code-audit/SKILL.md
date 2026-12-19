@@ -5,8 +5,9 @@ description: >-
   "audit the code", "audit for shims", "check code hygiene", or when wrap-up
   reports that a code audit is due. Runs a cold, read-only audit of cross-slice
   and legacy code against written rules (rig rules, AGENTS.md, ADRs), proposes
-  mechanical guardrails and dispatchable cleanup slices, and after user approval
-  records them in docs/backlog.md and updates the last-code-audit stamp.
+  mechanical guardrails, dispatchable cleanup slices, and a unified execution
+  plan, and after user approval records them in docs/backlog.md, updates the
+  last-code-audit stamp, and emits clean-trunk execution handoff prompt(s).
 ---
 
 # Cross-Slice Code Audit (`code-audit`)
@@ -44,13 +45,14 @@ The only permitted writes are [`docs/backlog.md`](../../docs/backlog.md) (approv
 ## Step 2 — Mechanical Inventory (`utility` Tier Allowed)
 
 1. Run every stack-specific detector declared under `# Project Context` in `AGENTS.md`, and inspect the allowlists of existing ratchet or guardrail tests as the seed inventory.
-2. When no project-specific detectors are declared (or to supplement them), run lightweight language-agnostic scans (optionally delegating raw detector execution and inventory gathering to a read-only `utility` subagent in `{{SUBAGENT_MODEL_UTILITY}}`):
+2. When no project-specific detectors are declared (or to supplement them), run lightweight language-agnostic scans (optionally delegating raw deterministic detector execution and grep/script inventory gathering—never finding classification or dismissal judgment—to a read-only `utility` subagent in `{{SUBAGENT_MODEL_UTILITY}}`):
    - test-justification comments in production code (`"for tests"`, `"unit test"`, `"standalone"`, `"test-only"`);
    - production symbols whose only references live under test directories;
    - `null` or absence guards on injected collaborators without inline conditional-wiring citations;
    - multiple constructors or overloads on the same type or method;
    - near-duplicate type names across sibling packages or modules.
-3. Prioritize inventory targets by git churn and file size within scope;
+3. Exclude `.rig/deny` secret globs (such as `.env*`, `*.sops.y*ml`, and key material) from broad repository greps so encrypted metadata or secret paths never enter audit transcripts.
+4. Prioritize inventory targets by git churn and file size within scope;
    never shotgun-read the entire repository.
 
 ---
@@ -85,16 +87,25 @@ The only permitted writes are [`docs/backlog.md`](../../docs/backlog.md) (approv
      reachable in production, but no current consumer reads the affected value (cleanup slice noting the exact trigger that would make it live);
    - **dead in production:**
      reachable only in test or impossible configurations (cleanup slice noting the misleading test coverage risk).
+     On **Incremental** runs, default to proposing slices only for `live` findings, `latent` findings, and active rule or guardrail regressions;
+     do not propose standalone cleanup slices for `dead in prod` cosmetics unless they actively block a guardrail ratchet.
 
 ---
 
-## Step 5 — Guardrails & Dispatchable Slices
+## Step 5 — Guardrails, Promotion Filter & Execution Plan
 
-1. **Leave a guardrail behind:**
+1. **Leave a guardrail behind (proportionally):**
    For the dominant finding class of the run, propose a concrete mechanical check (ratchet test, source scan, lint rule, or type/architecture test) as an ordinary backlog slice, or explicitly explain why it cannot be mechanized.
+   Weigh maintenance cost against defect severity:
+   prefer lightweight checks or existing linters over multi-hundred-line custom AST linters whose upkeep exceeds the defect class.
    If a finding class recurs across two audits without a guardrail proposal, call that out explicitly in the report as a process gap.
-2. **Deduplicate and slice cleanly:**
+2. **Apply the 3-point Candidate Rules promotion filter:**
+   Propose a Candidate Rule for `# Project Context` in `AGENTS.md` only when the pattern is a **recurring structural class** ($\ge 2$ independent occurrences across files or slices, never a one-off bug fix) and does not belong in a governing ADR instead.
+   Always state **`Extra cleanup slices if promoted: 0 | <N> (<brief titles>)`** alongside every Candidate Rule so the user sees its immediate scope cost before approving.
+3. **Deduplicate, slice cleanly, and surface open decisions upfront:**
    Cross-check candidate slices against existing items in [`docs/backlog.md`](../../docs/backlog.md) and prior rejections in `docs/adr/` before proposing them.
+   Surface every CLI, API, contract, or ADR choice explicitly in `### Open Decisions & Gate Clearances` before approval;
+   never leave remove-vs-document choices ambiguous or unilaterally pre-authorize changes that contradict an existing ADR.
    Group verified findings into bounded, Worker-sized slices specifying:
    - Core files, unambiguous acceptance criteria linking inward to the governing rule or ADR, and exact verification command;
    - **Gear recommendation:**
@@ -105,20 +116,28 @@ The only permitted writes are [`docs/backlog.md`](../../docs/backlog.md) (approv
    - **Guardrail delta:**
      exact ratchet or allowlist entries the slice removes (or `None`).
      Any slice modifying dependency wiring must require an integration or startup smoke check proving the production object graph resolves cleanly (for example, full application context load, DI container boot, or CLI startup test).
-3. **Triage discipline & report size cap:**
+4. **Triage discipline & split Remainder:**
    Route only genuine product, behaviour, or governed-contract choices to `Needs a decision` (restoring a value silently dropped by an in-repo shim is a bug fix, not an open decision).
-   Cap incremental runs at roughly **5 proposed slices**, summarizing additional verified findings in a ranked **Remainder** section.
+   Cap proposed immediate slices at roughly **5–6 slices**, and split additional observations cleanly into two explicit Remainder categories instead of one mixed bucket:
+   - **Deferred Valid Debt (Default: Queue 1–2 Consolidated Items):**
+     genuine high-fan-out or secondary rule violations beyond the cap, grouped into at most 1–2 subsystem-scoped backlog items rather than fragmented micro-slices;
+   - **Low-Value / Strictly Permitted Noise (Default: Dismiss):**
+     cosmetic nits, production-used defaults, or zero-impact `dead in prod` trivia that should be dismissed under the Boy Scout Rule rather than queued in [`docs/backlog.md`](../../docs/backlog.md).
+5. **Unified Execution Plan & report conciseness:**
+   Draft a concise **Proposed Execution Plan** right inside the report:
+   default to **1 unified Gear 2 execution session** for up to **~6–7 Gear 2 slices** (using intra-session waves of up to 3 concurrent Workers and serialized merging, avoiding concurrent same-repo sessions by default), separating **Gear 1 session(s)** only when Gear 1 slices exist (1–2 Gear 1 slices per session) or sequential Gear 2 sessions only when approved Gear 2 slices exceed ~7.
    Keep the chat report concise and scannable:
    summarize repetitive inventory counts by package or cluster with representative `<file>:<line>` anchors, writing any exhaustive per-type inventory to a scratch or artifact file rather than pasting 100+ lines into chat.
 
 ---
 
-## Step 6 — Report, Human Approval, Stamp & Clean `main` Commit
+## Step 6 — Report, Approval, Stamp, Commit & Execution Handoff
 
-1. Present the report using the Output Format below and **wait for explicit user approval** of:
-   - proposed slices and their backlog tiers;
+1. Present the report using the Output Format below and **wait for explicit user approval** in one confirmation turn covering:
+   - proposed slices, their backlog tiers, and any `Open Decisions & Gate Clearances`;
    - any Candidate Rules to promote into `# Project Context` in `AGENTS.md` (routing deeper architectural policies to `Needs a decision` or [`skills/ground/SKILL.md`](../ground/SKILL.md) instead);
-   - disposition of any non-empty **Remainder** (record one compact follow-up pointer in [`docs/backlog.md`](../../docs/backlog.md) listing the deferred paths/classes, or explicitly dismiss them as accepted debt).
+   - disposition of **Deferred Valid Debt** (queue 1–2 consolidated subsystem items vs. dismiss) and **Low-Value Noise** (default: dismiss);
+   - the **Proposed Execution Plan** (unified Gear 2 session with `Green-Light Auto-Advance` vs. `Wave-by-Wave Manual`, plus any Gear 1 session or `Live-Ops / Smoke Gate`).
 2. **Apply the Stamp Invariant (`<!-- last-code-audit: YYYY-MM-DD commit=<short-sha> -->`):**
    This stamp guarantees that every in-scope path up to `<short-sha>` has been audited against the full active rule set, and every unaddressed finding from that range is either queued in [`docs/backlog.md`](../../docs/backlog.md) or explicitly dismissed.
    - **Full-ruleset Baseline (complete)** and **Incremental** runs advance `<!-- last-code-audit: YYYY-MM-DD commit=<short-sha> -->` at the top of [`docs/backlog.md`](../../docs/backlog.md) to today's date and `git rev-parse --short HEAD` (even if the user declines all proposed slices, so the next incremental run does not re-audit the same range).
@@ -132,7 +151,9 @@ The only permitted writes are [`docs/backlog.md`](../../docs/backlog.md) (approv
 <!-- RIG:IF harness=antigravity -->
    Run `git add` and `git commit` unsandboxed (`BypassSandbox: true`) so `.git/index.lock` and `.rig/hooks/pre-commit` can execute cleanly without sandbox restrictions.
 <!-- RIG:ENDIF -->
-4. Confirm `git status --short` is clean on `main`, and close cleanly—optionally recommending [`skills/handoff/SKILL.md`](../handoff/SKILL.md) if multiple approved waves are ready to hand off to a fresh execution session.
+4. **Confirm clean `main` and immediately emit execution handoff prompt(s):**
+   Confirm `git status --short` is clean on `main` and record the new committed `HEAD` SHA (`git rev-parse --short HEAD`).
+   When one or more executable slices were approved, immediately emit ready-to-paste clean-trunk starter prompt(s) following [`skills/handoff/SKILL.md`](../handoff/SKILL.md) (Shape A for the unified Gear 2 session with the approved `Execution Cadence` and `Live-Ops / Smoke Gate`; Shape B for any separate Gear 1 session) anchored to that exact commit SHA—eliminating a separate manual `/handoff` round-trip.
 
 ---
 
@@ -161,13 +182,21 @@ Return the audit report using this exact structure:
 - <mechanical check> — catches `<class>` (or `Not mechanizable because <reason>`)
 
 ### Candidate Rules (No Governing Rule Yet)
-- None (or `<pattern>` — `<evidence>` — `<suggested rule wording>`)
+- None (or `<pattern>` — `<evidence (>= 2 occurrences)>` — `<suggested rule wording>` — `Extra cleanup slices if promoted: 0 | <N> (<titles>)`)
+
+### Open Decisions & Gate Clearances
+- None (or `<exact contract, CLI, API, or ADR decision requiring explicit user confirmation before pre-authorizing>`)
 
 ### Proposed Slices
 | Slice | Tier | Gear | Wave | Guardrail Delta | Core Files | Verification |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `<slice-title>` | `Do next` / `Ready, unblocked` / `Needs a decision` | Gear 1 / Gear 2 | Wave `<n>` | `<allowlist delta or None>` | `<core-files>` | `<command>` |
 
+### Proposed Execution Plan
+- **Session 1 (Gear 2, `<n>` slices, Cadence: `Green-Light Auto-Advance` | `Wave-by-Wave Manual`):** Wave 1 (`<slices>`), Wave 2 (`<slices>`); **Live-Ops / Smoke Gate:** `None` | `<command>`.
+- **Session 2 (Gear 1, if any):** `<1–2 slices, sequential after Session 1>`.
+
 ### Remainder (Not Sliced This Run)
-- None (or `<ranked summary; confirm whether to queue one follow-up pointer in docs/backlog.md or dismiss>`)
+- **Deferred Valid Debt (Default: Queue 1–2 Consolidated Items):** None (or `<1–2 grouped subsystem items>`)
+- **Low-Value / Strictly Permitted Noise (Default: Dismiss):** None (or `<why safe to dismiss under Boy Scout Rule>`)
 ```

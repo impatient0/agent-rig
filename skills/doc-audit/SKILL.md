@@ -58,12 +58,17 @@ Inspect each file under `docs/` (especially ADRs under `docs/adr/`) and `# Proje
    - **[`docs/backlog.md`](../../docs/backlog.md) (slice-level work queue):**
      holds concrete unlanded slice items only and links *inward* to `docs/adr/`;
      if an optional `roadmap.md` exists under `docs/`, keep it strictly directional (multi-milestone goals and rough sequencing, never normative), flag ungrounded multi-milestone epics creeping into [`docs/backlog.md`](../../docs/backlog.md), and flag completed milestones still listed as active in `roadmap.md`.
-2. Verify every behavioral claim in `README.md`, `AGENTS.md`, and `docs/` against the current implementation files on disk (flagging any contradiction between `docs/` and live code as explicit drift to resolve rather than silently rewriting normative ADRs to match accidental bugs).
-3. Audit [`docs/backlog.md`](../../docs/backlog.md) against `docs/adr/` and live code:
+2. Verify behavioral claims in `README.md`, `AGENTS.md`, and `docs/` against the current implementation files on disk (delegating broad code-claim spot-checks to a fast read-only `utility` research subagent in `{{SUBAGENT_MODEL_UTILITY}}` so raw source files do not bloat the main `architect` context):
+   - **Hard escalation on ADR-vs-code contradictions:**
+     when live code contradicts a normative requirement in `docs/adr/`, **never silently rewrite the ADR to match the code**;
+     halt or report the exact `<ADR>:<line>` vs. `<code>:<line>` contradiction and require explicit user confirmation before amending any normative ADR clause.
+3. Audit [`docs/backlog.md`](../../docs/backlog.md) against `docs/adr/` and live code (including active backlog garbage collection):
    - Remove or move to `Not sanctioned` any item whose proposal was rejected in an ADR under `docs/adr/` (citing the ADR).
    - Prune any item that has already been implemented or made obsolete in the live codebase.
    - Re-validate every remaining item's actionability tier (`Do next`, `Ready, unblocked`, `Gated on an in-flight milestone`, `Needs a decision`, `Waiting on an external trigger`, `Not sanctioned`) bidirectionally:
      promote items whose blockers have landed or whose decisions were settled in an ADR, and demote any item in `Do next` or `Ready, unblocked` that still depends on unlanded in-repo work (into `Gated on an in-flight milestone`) or carries unresolved product or architectural questions (into `Needs a decision`).
+   - **Consolidate & garbage-collect micro-items:**
+     merge fragmented micro-items touching the same subsystem into one cohesive `Ready, unblocked` item (targeting at most one consolidated polish item per subsystem), and flag untouched low-value cleanup items sitting in `Ready, unblocked` across multiple audits for explicit user confirmation (*"Keep or dismiss?"*).
 
 ---
 

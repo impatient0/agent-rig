@@ -121,3 +121,53 @@ test('code-audit skill enforces rule-backed findings, bidirectional verification
   const backlogTemplate = readFileSync(path.join(REPO_ROOT, 'templates/docs/backlog.md'), 'utf8');
   assert.match(backlogTemplate, /<!-- last-code-audit: YYYY-MM-DD commit=0000000 -->/);
 });
+
+test('audit, handoff, dispatch, wrap-up, merge, doc-audit, worker, and verifier enforce green-light cadence, cooldowns, and backlog hygiene', () => {
+  const codeAudit = readFileSync(path.join(REPO_ROOT, 'skills/code-audit/SKILL.md'), 'utf8');
+  assert.match(codeAudit, /Deferred Valid Debt/);
+  assert.match(codeAudit, /Low-Value \/ Strictly Permitted Noise/);
+  assert.match(codeAudit, /Extra cleanup slices if promoted:/);
+  assert.match(codeAudit, /### Open Decisions & Gate Clearances/);
+  assert.match(codeAudit, /### Proposed Execution Plan/);
+  assert.match(codeAudit, /\.rig\/deny/);
+
+  const handoff = readFileSync(path.join(REPO_ROOT, 'skills/handoff/SKILL.md'), 'utf8');
+  assert.match(handoff, /Green-Light Auto-Advance/);
+  assert.match(handoff, /Wave-by-Wave Manual/);
+  assert.match(handoff, /Live-Ops \/ Smoke Gate/);
+  assert.match(handoff, /Pre-Authorization Provenance & ADR-Check Rule/);
+  assert.match(handoff, /release condition/i);
+
+  const dispatch = readFileSync(path.join(REPO_ROOT, 'skills/dispatch/SKILL.md'), 'utf8');
+  assert.match(dispatch, /Green-Light Auto-Advance/);
+  assert.match(dispatch, /Hard Pause Trigger/);
+  assert.match(dispatch, /Mid-Run Context Circuit Breaker/);
+  assert.match(dispatch, /250k/);
+  assert.match(dispatch, /transcript\.jsonl/);
+  assert.match(dispatch, /Zero-Silent-Drop Reconciliation/);
+
+  const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
+  assert.match(wrapUp, /COOLING DOWN/);
+  assert.match(wrapUp, /Coalesce per subsystem/i);
+  assert.match(wrapUp, /Follow-Ups Dismissed:/);
+  assert.match(wrapUp, />= 12` merged branches AND `>= 7` days/);
+
+  const mergeSkill = readFileSync(path.join(REPO_ROOT, 'skills/merge-to-main/SKILL.md'), 'utf8');
+  assert.match(mergeSkill, /bounded backoff waits/i);
+  assert.match(mergeSkill, /RIG:IF harness=antigravity/);
+  assert.match(mergeSkill, /BypassSandbox: true/);
+
+  const docAudit = readFileSync(path.join(REPO_ROOT, 'skills/doc-audit/SKILL.md'), 'utf8');
+  assert.match(docAudit, /Hard escalation on ADR-vs-code contradictions/i);
+  assert.match(docAudit, /Consolidate & garbage-collect micro-items/i);
+  assert.match(docAudit, /\{\{SUBAGENT_MODEL_UTILITY\}\}/);
+
+  const worker = readFileSync(path.join(REPO_ROOT, 'agents/worker.md'), 'utf8');
+  assert.match(worker, /Do \*\*not\*\* report cosmetic nits/i);
+  assert.match(worker, /BypassSandbox: true/);
+
+  const verifier = readFileSync(path.join(REPO_ROOT, 'agents/verifier.md'), 'utf8');
+  assert.match(verifier, /silently skipped or punted into `Discovered Follow-Ups/i);
+  assert.match(verifier, /public tool, API, or CLI parameter defaults/i);
+  assert.match(verifier, /does \*\*not\*\* define path-scoped verification gates/i);
+});

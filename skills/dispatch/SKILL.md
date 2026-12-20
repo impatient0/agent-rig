@@ -174,7 +174,7 @@ Two execution cadences govern how waves advance once Cold Verifier checks comple
 1. **Default Interactive `/dispatch` (3-Slice Attribution Cap):**
    After at most **3 completed slices** (or any wave with a non-`none` `Unmandated-call:`, Stop Trigger, or live-ops gate), pause before merging and present a concise attribution report to the user before starting another wave.
 2. **`Green-Light Auto-Advance` (explicitly opted into by the user or a [`skills/handoff/SKILL.md`](../handoff/SKILL.md) prompt):**
-   When executing a grounded (`Open Decisions = 0`) multi-wave plan (up to **~6–7 Gear 2 slices** per session), automatically merge each completed wave via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) and advance to the next planned wave without pausing **if and only if every slice in the wave satisfies all five green-light conditions**:
+   When executing a grounded (`Open Decisions = 0`) multi-wave plan (typically planned at **~6–7 Gear 2 slices** per session), automatically merge each completed wave via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) and advance to the next planned wave without pausing **if and only if every slice in the wave satisfies all five green-light conditions**:
    - Cold Verifier returned `VERDICT: PASS` (with zero unresolved blockers);
    - **every commit in the wave carries `Unmandated-call: none`** (zero unmandated behavioral, fallback, or edge-case calls);
    - zero Worker Stop Triggers fired;
@@ -182,10 +182,19 @@ Two execution cadences govern how waves advance once Cold Verifier checks comple
    - zero `live`-severity bugs or regressions were exposed by the wave. **Hard Pause Trigger:**
      If **any** slice in the wave carries a non-`none` `Unmandated-call:` trailer, hits a Stop Trigger, triggers a live-ops gate, or exposes a `live` regression, **halt immediately before `/merge-to-main`** and present the focused attribution report so the user explicitly reviews those exact calls before they land on `main`.
 3. **Mid-Run Context Circuit Breaker:**
-   If the orchestrator has absorbed `>= 2` heavy detours (Verifier `FAIL` remediation rounds or Stop Trigger investigations) or reached the ~6–7 slice session cap with more planned waves remaining, finish landing the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for the remaining slices rather than degrading into high context.
 <!-- RIG:IF harness=antigravity -->
-   Before launching a new wave in Antigravity, you may check the latest `PLANNER_RESPONSE` token total (`input_tokens + cache_read_tokens`) in `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl` (directly readable inside the standard sandbox, falling back silently to the structural slice/detour caps above if unavailable);
-   if live context exceeds **`250k` tokens**, land the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for remaining waves.
+<!-- RIG:IF distribution=rig -->
+   Before launching Wave 2 or any subsequent wave in Antigravity, run `rig context` inside the standard sandbox to read the latest `PLANNER_RESPONSE` live token total (`input_tokens + cache_read_tokens`) from `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl`.
+<!-- RIG:ELSE -->
+   Before launching Wave 2 or any subsequent wave in Antigravity, read the latest `PLANNER_RESPONSE` entry's live token total (`input_tokens + cache_read_tokens`) from `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl` (directly readable inside the standard sandbox; use only the latest entry, never a sum across turns).
+<!-- RIG:ENDIF -->
+   If live context exceeds **`250k` tokens** with more planned waves remaining, finish landing the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for the remaining waves rather than degrading into high context;
+   when live context is readable and `<= 250k` tokens, do **not** trip the circuit breaker on slice count or routine Verifier `FAIL` remediation relays.
+   Fall back to the structural heuristic **only** when live context is unavailable (for example, the live token check exits non-zero or the transcript is unreadable):
+   trigger only after `>= 2` **main-session detours** where the Tech Lead itself leaves relay mode to read code, debug merge conflicts, or re-ground requirements directly in its own context (never counting routine Verifier-to-Worker `[BLOCKER]` remediation relays), or after exceeding the planned session scope with unscheduled waves remaining.
+<!-- RIG:ELSE -->
+   Because this harness does not expose a live in-sandbox token counter, trip the circuit breaker only if the Tech Lead itself has absorbed `>= 2` **main-session detours** (Stop Trigger deep-dives, manual merge-conflict debugging, or mid-run re-grounding where the Tech Lead reads code or logs directly in its own context — never counting routine Verifier-to-Worker `[BLOCKER]` remediation relays) or exceeded the planned ~6–7 slice session scope with more waves remaining;
+   when triggered, finish landing the current wave cleanly on `main` and offer [`skills/handoff/SKILL.md`](../handoff/SKILL.md) for the remaining waves rather than degrading into high context.
 <!-- RIG:ENDIF -->
 4. **Follow-Up Triage & Zero-Silent-Drop Reconciliation:**
    - Recommend an immediate in-session follow-up wave **only** for **`live` bugs or regressions** exposed or introduced by the current wave.

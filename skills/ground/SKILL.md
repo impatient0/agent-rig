@@ -103,7 +103,11 @@ Once `Open Decisions = 0` and the user confirms the slice plan and Gear routing:
      End this grounding session cleanly on `main` and invoke [`skills/handoff/SKILL.md`](../handoff/SKILL.md) to emit a lean, pointer-first starter prompt anchored to the committed `docs/adr/` + [`docs/backlog.md`](../../docs/backlog.md) pair (or open a fresh session directly to run `/dispatch`).
      Explicitly recommend Option B when grounding was heavy or exploratory, when context is already elevated (roughly `> 180k–200k` tokens or after a prior Gear 1 slice), or when 3+ sequential waves or external cross-repo waits remain.
 <!-- RIG:IF harness=antigravity -->
+<!-- RIG:IF distribution=rig -->
+     In Antigravity, run `rig context` inside the standard sandbox to read the latest `PLANNER_RESPONSE` live token total (`input_tokens + cache_read_tokens`) from `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl`.
+<!-- RIG:ELSE -->
      In Antigravity, you may verify live context directly inside the sandbox by reading the latest `PLANNER_RESPONSE` token total (`input_tokens + cache_read_tokens`) in `~/.gemini/antigravity/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript.jsonl`.
+<!-- RIG:ENDIF -->
 <!-- RIG:ENDIF -->
 
 ---

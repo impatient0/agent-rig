@@ -85,7 +85,7 @@ Use when handing off one or more autonomous-eligible slices for [`skills/dispatc
   - **`Green-Light Auto-Advance`** (default for grounded `Open Decisions = 0` cleanup or feature plans):
     auto-merge via [`skills/merge-to-main/SKILL.md`](../merge-to-main/SKILL.md) and auto-advance to the next planned wave without pausing whenever every slice in the wave passes with `VERDICT: PASS`, `Unmandated-call: none` on every commit, zero Stop Triggers, zero `live` regressions, and no live-ops smoke gate;
     **hard-pause before `/merge-to-main`** immediately on any non-`none` `Unmandated-call:`, Stop Trigger, live-ops gate, or `live` regression;
-    on the context circuit breaker (`~250k` tokens or `>= 2` heavy detours), finish landing the current verified wave cleanly on `main` and offer `/handoff` for remaining waves.
+    on the context circuit breaker (live context `> 250k` tokens, falling back to `>= 2` main-session detours—excluding routine Verifier remediation relays—only when live tokens are unavailable), finish landing the current verified wave cleanly on `main` and offer `/handoff` for remaining waves.
   - **`Wave-by-Wave Manual`**: pause after each wave's Cold Verifier stamp to present attribution and obtain explicit `/merge-to-main` approval (recommended for high-risk, security, or infrastructure plans).
 - **Live-Ops / Smoke Gate:**
   Specify `None`, or the exact operator command or runtime verification required before `/wrap-up` (for example, dry-run Ansible `check` or live service execution).
@@ -152,7 +152,7 @@ First verify `git rev-parse --short HEAD` matches `<short-sha>` and `git status 
 <Mode-specific kickoff: `/dispatch` + Planned Waves (Gear 2), OR Gear 1 worktree + Tiered Read-First Foundations + Scope & Verification, OR Cross-Repo canonical spec `<path>` at `<sha>` + Contract Deltas & Invariants + Verification>
 
 ### Execution Cadence & Live-Ops Gate
-- **Cadence:** `Green-Light Auto-Advance` (auto-merge and advance waves only when `VERDICT: PASS` + `Unmandated-call: none` + `0` Stop Triggers + zero `live` regressions + no live-ops gate; hard-pause before merging on any non-`none` `Unmandated-call:`, Stop Trigger, live-ops gate, or `live` regression; on the `250k`-token / `>= 2`-detour context circuit breaker, finish landing the current verified wave on `main` and offer `/handoff` for remaining waves) | `Wave-by-Wave Manual` | `Interactive Pairing (Gear 1)`
+- **Cadence:** `Green-Light Auto-Advance` (auto-merge and advance waves only when `VERDICT: PASS` + `Unmandated-call: none` + `0` Stop Triggers + zero `live` regressions + no live-ops gate; hard-pause before merging on any non-`none` `Unmandated-call:`, Stop Trigger, live-ops gate, or `live` regression; on the context circuit breaker—live context `> 250k` tokens, falling back to `>= 2` main-session detours excluding routine Verifier remediation relays only when live tokens are unavailable—finish landing the current verified wave on `main` and offer `/handoff` for remaining waves) | `Wave-by-Wave Manual` | `Interactive Pairing (Gear 1)`
 - **Live-Ops / Smoke Gate:** <None, OR exact operator verification required before `/wrap-up`>
 
 ### Pre-Authorized Gates & Brief Directives

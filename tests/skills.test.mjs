@@ -142,9 +142,15 @@ test('audit, handoff, dispatch, wrap-up, merge, doc-audit, worker, and verifier 
   assert.match(dispatch, /Green-Light Auto-Advance/);
   assert.match(dispatch, /Hard Pause Trigger/);
   assert.match(dispatch, /Mid-Run Context Circuit Breaker/);
+  assert.match(dispatch, /rig context/);
   assert.match(dispatch, /250k/);
   assert.match(dispatch, /transcript\.jsonl/);
+  assert.match(dispatch, /do \*\*not\*\* trip the circuit breaker on slice count or routine Verifier `FAIL` remediation relays/);
+  assert.match(dispatch, /main-session detours/);
   assert.match(dispatch, /Zero-Silent-Drop Reconciliation/);
+
+  const ground = readFileSync(path.join(REPO_ROOT, 'skills/ground/SKILL.md'), 'utf8');
+  assert.match(ground, /rig context/);
 
   const wrapUp = readFileSync(path.join(REPO_ROOT, 'skills/wrap-up/SKILL.md'), 'utf8');
   assert.match(wrapUp, /COOLING DOWN/);

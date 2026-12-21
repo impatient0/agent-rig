@@ -405,3 +405,84 @@ test('check-doc-links recognizes CommonMark tilde and length-matched fences and 
   }
 });
 
+test('check-doc-links only classifies AGENTS.md as rigged for standalone markers outside frontmatter and fenced code blocks', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rig-isrigged-markers-'));
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'user.name', 'Test');
+    mkdirSync(path.join(dir, 'docs'), { recursive: true });
+    writeFileSync(path.join(dir, 'README.md'), '# App\n');
+    writeFileSync(path.join(dir, 'docs', 'guide.md'), '# Guide\n\nHelpful docs.\n');
+
+    const unriggedAgents = [
+      '---',
+      'description: Notes mentioning <!-- AGENT-RIG:START -->',
+      '<!-- AGENT-RIG:START -->',
+      '<!-- AGENT-RIG:DOCS:START -->',
+      '```',
+      '---',
+      '',
+      '# Agents',
+      '',
+      'See [Guide](docs/guide.md).',
+      'Inline `<!-- AGENT-RIG:START -->` and `<!-- AGENT-RIG:DOCS:START -->` are prose.',
+      'Mid-line <!-- AGENT-RIG:START --> text is not standalone.',
+      '',
+      '```markdown',
+      '<!-- AGENT-RIG:START -->',
+      '<!-- AGENT-RIG:DOCS:START -->',
+      '```',
+      '',
+      '````markdown',
+      '```',
+      '<!-- AGENT-RIG:START -->',
+      '````',
+      '',
+      '~~~~markdown',
+      '~~~',
+      '<!-- AGENT-RIG:DOCS:START -->',
+      '~~~~',
+      '',
+    ].join('\n');
+    writeFileSync(path.join(dir, 'AGENTS.md'), unriggedAgents);
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'unrigged agents with example markers');
+
+    const ok = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.equal(ok.status, 0, `${ok.stdout}${ok.stderr}`);
+
+    // --fix must also leave an unrigged AGENTS.md untouched
+    const fixNoop = spawnSync(process.execPath, [CHECKER, dir, '--fix'], { encoding: 'utf8' });
+    assert.equal(fixNoop.status, 0, `${fixNoop.stdout}${fixNoop.stderr}`);
+    assert.equal(readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), unriggedAgents);
+
+    // Real standalone AGENT-RIG:START outside frontmatter and fences IS rigged
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      unriggedAgents + '\n  <!-- AGENT-RIG:START -->  \nRules\n<!-- AGENT-RIG:END -->\n',
+    );
+    git(dir, 'add', 'AGENTS.md');
+    git(dir, 'commit', '-qm', 'add real rules block');
+
+    const riggedRules = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.notEqual(riggedRules.status, 0);
+    assert.match(riggedRules.stderr, /AGENTS\.md: documentation index is missing or out of date/);
+
+    // Real standalone AGENT-RIG:DOCS:START outside frontmatter and fences IS rigged
+    writeFileSync(
+      path.join(dir, 'AGENTS.md'),
+      unriggedAgents + '\n<!-- AGENT-RIG:DOCS:START -->\n<!-- AGENT-RIG:DOCS:END -->\n',
+    );
+    git(dir, 'add', 'AGENTS.md');
+    git(dir, 'commit', '-qm', 'add real docs marker');
+
+    const riggedDocs = spawnSync(process.execPath, [CHECKER, dir], { encoding: 'utf8' });
+    assert.notEqual(riggedDocs.status, 0);
+    assert.match(riggedDocs.stderr, /AGENTS\.md: documentation index is missing or out of date/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

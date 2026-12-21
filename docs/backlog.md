@@ -4,7 +4,7 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 
 # Backlog (`agent-rig`)
 
-<!-- last-doc-audit: 2026-12-06 commit=8d58108 -->
+<!-- last-doc-audit: 2026-12-21 commit=cdbbc13 -->
 <!-- last-code-audit: 2026-12-19 commit=0697617 -->
 <!-- Authoring rule: Check docs/adr/ for prior rejections and verify against live code (using a read-only utility research subagent if outside current session context) before inserting any item directly into its actionability tier below. -->
 
@@ -14,33 +14,27 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
-- **Add `--home <dir>` flag parity to `rig hook pre-commit` in `bin/rig.mjs`:**
-  In `bin/rig.mjs`, `runPreCommitHook` already accepts `{ homeDir }`, but the `rig hook pre-commit` CLI branch (`lines 4460–4468`) calls `runPreCommitHook(pos)` without parsing `--home <dir>` (unlike `init`, `attach`, `eject`, `verify-stamp`, and `status`).
-  Parse `--home <dir>` via `parseCliArgs(args.slice(2), ['--home'])`, forward `{ homeDir }` to `runPreCommitHook`, sync usage strings in the header comment and `main()`, and add a CLI regression test in `tests/gitHooks.test.mjs` or `tests/cli.test.mjs`.
+- **Harden `bin/rig.mjs` `HOME` isolation (`rig hook pre-commit --home` and `updateRepo` `autoCommit`) and dangling legacy-vendored symlink cleanup:**
+  In `bin/rig.mjs`, the `rig hook pre-commit` CLI branch (`lines 4553–4565`) calls `runPreCommitHook(pos)` without parsing `--home <dir>` (unlike `init`, `attach`, `eject`, `verify-stamp`, and `status`), `updateRepo`'s `autoCommit` env (`lines 2522–2526`) still inherits host `process.env.HOME` when `homeDir === false`, and `checkRepoPendingUpdates` (`line 1913`) and `updateRepo` (`line 2262`) check `existsSync(legacyDest)` without `isSymlink(legacyDest)` (missing dangling symlinks at `LEGACY_VENDORED_RIG_FILES` paths).
+  Parse and forward `--home <dir>` in `rig hook pre-commit` (syncing CLI usage strings), avoid inheriting host `HOME` in `updateRepo`'s `autoCommit` subprocess when `homeDir === false`, detect and remove dangling symlinks in `LEGACY_VENDORED_RIG_FILES`, and add regression tests in `tests/cli.test.mjs` and `tests/gitHooks.test.mjs`.
   Core files: `bin/rig.mjs`, `tests/cli.test.mjs`, `tests/gitHooks.test.mjs`.
-  Verification: `npm test`.
+  Verification: `npm test && node bin/rig.mjs status`.
 
 - **Harden remaining fence and frontmatter edge cases in `scripts/build-agensi.mjs` and `scripts/check-doc-links.mjs`:**
   In `scripts/build-agensi.mjs`, `verifySkillPackage` (`lines 586, 631`) still matches only `` /^\s*```/ `` rather than CommonMark tilde (`~~~`) and length-matched fences. In `scripts/check-doc-links.mjs`, `isRigged` (`lines 701–704`) uses substring `.includes(...)` instead of standalone-line marker checks outside fenced code blocks, and `extractManagedBlock` (`line 53`) does not skip leading YAML frontmatter lines. Align `verifySkillPackage` fence parsing with CommonMark backtick/tilde fences, update `isRigged` and `extractManagedBlock` to respect standalone markers and YAML frontmatter while keeping `scripts/check-doc-links.mjs` standalone with zero relative imports, and add regression tests in `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, and `tests/docsIndexAndAdrStatus.test.mjs`. Core files: `scripts/build-agensi.mjs`, `scripts/check-doc-links.mjs`, `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`. Verification: `npm test`.
 
 - **Propagate `isPiped` into nested shells and upstream of receiving subshells in `hooks/lib/shell-parser.mjs`:**
-  In `hooks/lib/shell-parser.mjs`, `splitTopLevel` (`line 333`) splits before `(` so an upstream stage piped into a receiving subshell (`sops -d a.yaml | (jq .)`) reports `isPiped: false`, and `traverseShellCommand` (`line 424`) does not propagate the enclosing stage's `isPiped` into nested `bash -c` / `eval` invocations (`bash -c "sops -d secrets.sops.yaml" | jq .`).
+  In `hooks/lib/shell-parser.mjs`, `splitTopLevel` (`lines 331–335`) splits before `(` so an upstream stage piped into a receiving subshell (`sops -d a.yaml | (jq .)`) reports `isPiped: false`, and `traverseShellCommand` (`line 424`) does not propagate the enclosing stage's `isPiped` into nested `bash -c` / `eval` invocations (`bash -c "sops -d secrets.sops.yaml" | jq .`).
   Propagate `isPiped` across both cases while keeping `hooks/lib/shell-parser.mjs` lean per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md) Decision 2, and add regression tests in `tests/shellParser.test.mjs` and `tests/guard-secret-exposure.test.mjs`.
   Core files: `hooks/lib/shell-parser.mjs`, `tests/shellParser.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
   Verification: `npm test`.
-
-- **Harden `bin/rig.mjs` dangling legacy-vendored symlink detection and `autoCommit` `HOME` isolation:**
-  In `bin/rig.mjs`, `checkRepoPendingUpdates` (`line 1903`) and `updateRepo` (`line 2252`) check `existsSync(legacyDest)` without `isSymlink(legacyDest)` (missing dangling symlinks at `LEGACY_VENDORED_RIG_FILES` paths), and `updateRepo`'s `autoCommit` env (`line 2514`) still inherits host `process.env.HOME` when `homeDir === false`.
-  Detect and remove dangling symlinks in `LEGACY_VENDORED_RIG_FILES`, avoid inheriting host `HOME` in `updateRepo`'s `autoCommit` subprocess when `homeDir === false`, and add regression tests in `tests/cli.test.mjs`.
-  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`.
-  Verification: `npm test && node bin/rig.mjs status`.
 
 ## Gated on an in-flight milestone
 <!-- Clear scope, but blocked until a named feature or refactor lands; must state the exact unblocking condition. -->
 
 - **Remove legacy root-`skills/` self-contained sync branch and align `templates/ci/rig-verify.yml` `.rig/scripts/` fallback:**
   Blocked until *"Reconcile default `rig init` `.rig/` vendoring with ADR 0005 `attached` vs. `self-contained` mode"* under `Needs a decision` settles the `.rig/` vendoring boundary for `attached` vs. `self-contained` repositories.
-  Once settled, remove the ~180-line legacy root-`skills/` sync branch in `checkRepoPendingUpdates` (`bin/rig.mjs:2054–2129`) and `updateRepo` (`bin/rig.mjs:2505–2607`) superseded by harness dot-directories in [`docs/adr/0005-workflow-only-opinionatedness-and-unified-profiles.md`](adr/0005-workflow-only-opinionatedness-and-unified-profiles.md) Decision 4, and update `templates/ci/rig-verify.yml` (`lines 37–43`) so CI doc verification matches the settled `.rig/` script layout without redundantly re-running linters already executed by `npm test`.
+  Once settled, remove the ~180-line legacy root-`skills/` sync branch in `checkRepoPendingUpdates` (`bin/rig.mjs:1997–2072`) and `updateRepo` (`bin/rig.mjs:2377–2486`) superseded by harness dot-directories in [`docs/adr/0005-workflow-only-opinionatedness-and-unified-profiles.md`](adr/0005-workflow-only-opinionatedness-and-unified-profiles.md) Decision 4, and update `templates/ci/rig-verify.yml` (`lines 37–43`) so CI doc verification matches the settled `.rig/` script layout without redundantly re-running linters already executed by `npm test`.
   Core files: `bin/rig.mjs`, `templates/ci/rig-verify.yml`, `tests/cli.test.mjs`.
   Verification: `npm test`.
 
@@ -75,20 +69,20 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 
 - **Reconcile default `rig init` `.rig/` vendoring with ADR 0005 `attached` vs. `self-contained` mode:**
   [`docs/adr/0005-workflow-only-opinionatedness-and-unified-profiles.md`](adr/0005-workflow-only-opinionatedness-and-unified-profiles.md) (Decision 4) specifies that default `rig init` creates a lightweight `attached` repository committing only `AGENTS.md`, `docs/`, `.rig/hooks/pre-commit`, `.rig/hooks/pre-merge-commit`, `.rig/deny`, and `.rig/rules/`, whereas `rig init --self-contained` vendors `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, `.rig/hooks/*.mjs`, and hydrated harness dot-directories.
-  In live `bin/rig.mjs`, `initRepo` (`lines 3517–3605`) unconditionally vendors `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, and `.rig/hooks/*.mjs` even when `selfContained` is `false`, and `isSelfContainedRepo` (`lines 1709–1720`) returns `true` whenever `.rig/bin/rig.mjs` exists — causing `rig status` (`tests/cli.test.mjs:2449`) to classify default `rig init` repositories as `mode: "self-contained"` while `updateRepo` (`lines 2279–2376`) only refreshes `.rig/rules/` and `.rig/templates/deny.default` when `isSelfContained` is `true`.
+  In live `bin/rig.mjs`, `initRepo` (`lines 3424–3430`) unconditionally vendors `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, and `.rig/hooks/*.mjs` even when `selfContained` is `false`, and `isSelfContainedRepo` (`lines 1676–1687`) returns `true` whenever `.rig/bin/rig.mjs` exists — causing `rig status` (`tests/cli.test.mjs:2508`) to classify default `rig init` repositories as `mode: "self-contained"` while `updateRepo` (`lines 2249–2267`) only refreshes `.rig/rules/` and `.rig/templates/deny.default` when `isSelfContained` is `true`.
   Key trade-offs and open questions:
   whether default `rig init` should gate `.rig/bin/rig.mjs`, `.rig/templates/`, `.rig/scripts/`, and `.rig/hooks/*.mjs` on `--self-contained` (preserving strict ADR 0005 lightweight `attached` mode while updating `updateRepo` and `isRiggedRepo` to support attached `.rig/rules/` and `--no-worktrees`), or keep `.rig/` runtime vendoring in default `rig init` so git hooks work without a global `rig` install and narrow `isSelfContainedRepo` (plus ADR 0005) to vendored harness dot-directories (`.gemini/`, `.claude/`, `.codex/`, `.cursor/`).
 
 - **Classify `ground`, `handoff`, and `code-audit` under ADR 0003 marketplace tiers and decide link-crawling vs. explicit bundler manifest:**
   [`docs/adr/0003-conditional-markdown-hydration-and-marketplace-bundling.md`](adr/0003-conditional-markdown-hydration-and-marketplace-bundling.md) Decision 2 specifies a link-crawling standalone bundler splitting skills into the Free SDD & Hygiene Tier (`rig-onboard`, `doc-audit`, `wrap-up`, `secure-credential-handoff`), the Paid Autonomous Execution Flagship (`dispatch`), and CLI-only exclusions (`rig-update`).
-  Three skills added after ADR 0003 — [`skills/ground/SKILL.md`](../skills/ground/SKILL.md), [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md), and [`skills/code-audit/SKILL.md`](../skills/code-audit/SKILL.md) — are currently absent from `TARGET_SKILLS` in `scripts/build-agensi.mjs` (`lines 41–47`) and unclassified in ADR 0003, while `buildSkillPackage` (`lines 365–381`) hardcodes per-skill `bundledRefs` branches rather than crawling Markdown links.
+  Three skills added after ADR 0003 — [`skills/ground/SKILL.md`](../skills/ground/SKILL.md), [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md), and [`skills/code-audit/SKILL.md`](../skills/code-audit/SKILL.md) — are currently absent from `TARGET_SKILLS` in `scripts/build-agensi.mjs` (`lines 43–49`) and unclassified in ADR 0003, while `buildSkillPackage` (`lines 367–382`) hardcodes per-skill `bundledRefs` branches rather than crawling Markdown links.
   Key trade-offs and open questions:
   which of `ground`, `handoff`, and `code-audit` should ship as standalone Free Tier packages, bundle under `dispatch/references/` in the Paid Flagship, or remain `rig`-only exclusions alongside `rig-update`;
   and whether `scripts/build-agensi.mjs` should implement true Markdown link-crawling per ADR 0003 Decision 2 or update ADR 0003 to formalize explicit per-skill `bundledRefs` manifests.
 
 - **Strict `<target-dir>` validation and non-`--list` `--home` handling in `rig allow remote`:**
   In `hooks/lib/remote-allowlist.mjs` (`lines 102–108`), `getAllowedRemotesPath` calls `existingAncestor(dir, process.cwd())`, so passing a non-existent `<target-dir>` to `rig allow remote` silently walks up into the caller's git repository instead of failing;
-  meanwhile `bin/rig.mjs` (`lines 4793–4801`) accepts `--home <dir>` in all `rig allow remote` modes even though only `--list` forwards `{ homeDir }` to `listAllowedRemotes`.
+  meanwhile `bin/rig.mjs` (`lines 4620–4628`) accepts `--home <dir>` in all `rig allow remote` modes even though only `--list` forwards `{ homeDir }` to `listAllowedRemotes`.
   Key trade-offs and open questions:
   whether `rig allow remote` should validate `existsSync(targetDir)` at the CLI layer (keeping `existingAncestor` inside `getAllowedRemotesPath` for `hooks/guard-remote-mutation.mjs` shell-command paths) or tighten `getAllowedRemotesPath` itself;
   and whether `rig allow remote` should reject `--home` outside `--list` (matching `ALLOW_REMOTE_USAGE`) or keep silently ignoring it for uniform CLI flag ergonomics.

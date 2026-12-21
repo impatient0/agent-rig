@@ -201,7 +201,7 @@ Real-session evaluation revealed three decisive failures:
    Maintaining custom CLI flag tables and deep pipeline AST heuristics duplicated capabilities that belong in OS kernel sandboxes (`bwrap`, devcontainers, Landlock/Seatbelt) and native harness permission lists.
 
 **Fix in [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md):**
-`hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~235 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.
+`hooks/lib/deny-policy.mjs` is strictly a pure `.gitignore`-style path/glob engine, `hooks/guard-secret-exposure.mjs` (~215 lines) blocks `Read`/`Grep` on denied globs plus only the three high-frequency LLM slips (`cat`/`head`/`tail`/`less`/`more`/`bat` on denied files, bare `sops -d`/`--decrypt`/`decrypt` to terminal stdout, and bare `env`/`printenv`/`export -p`), and `hooks/guard-remote-mutation.mjs` replaces the `@remote:*` CLI analyzers with a compact offline-flag IaC check—while explicitly directing sensitive repositories to OS mount/network sandboxes, SOPS public-key-only `.sops.yaml` authoring, hardware/socket-confirmed keys, and GitOps CI.
 
 ---
 
@@ -246,8 +246,8 @@ These were not random slips—four interacting `agent-rig` rules made "add an ov
 - **Observable default/optionality symmetry (Check 5) + anti-contagion:**
   A default, overload, or optional dependency is legitimate only if production uses that default or absent branch as its real behavior (citing conditional production registration inline) or if required by a governed external boundary or runtime framework (such as ORM/serialization);
   tests may override production defaults, never the reverse, and Workers must never replicate pre-existing shims found in surrounding code.
-- **Deliberately deferred cross-slice audits:**
-  Broader cross-slice checks (accretion tripwires, Verifier debt radars, and a dedicated code-audit skill) are deferred until manual audits establish their signal-to-noise ratio without overloading light Verifier models.
+- **Deliberately deferred per-diff cross-slice checks:**
+  Per-diff cross-slice checks (accretion tripwires and Verifier debt radars) were kept out of [`agents/verifier.md`](../agents/verifier.md) so light Verifier models stay focused on single-slice invariants, while periodic cross-slice auditing was deferred until a manual pilot established its signal-to-noise ratio and shaped [`skills/code-audit/SKILL.md`](../skills/code-audit/SKILL.md) (Section 14).
 
 ---
 

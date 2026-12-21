@@ -21,7 +21,7 @@ Where a default convention is too heavy for a small project, the CLI provides op
 `agent-rig` separates **how you work across every project** from **what a specific project is about**:
 
 1. **Global Layer (`rig install`):**
-   Installs all 8 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
+   Installs all 10 skills (`skills/`), the Worker and Verifier subagent definitions ([`agents/worker.md`](agents/worker.md), [`agents/verifier.md`](agents/verifier.md)), and the multi-protocol `PreToolUse` guards (`hooks/`) into your harnesses' global configuration directories (`~/.gemini/config/`, `~/.claude/`, `~/.codex/`, `~/.cursor/`).
    Prompts, skills, and agent definitions are statically hydrated with your active model profile from `~/.config/agent-rig/config.json` (layered over the unified preset and model catalog [`templates/profiles.json`](templates/profiles.json) and validated by [`templates/profiles.schema.json`](templates/profiles.schema.json)).
    Running `rig update` or `rig profile use` re-hydrates your harnesses immediately with any changes.
 2. **Per-Project Layer (`rig init`) — Three Team & Solo Adoption Modes:**
@@ -89,8 +89,8 @@ rig update --all
 
 ### 2. Configure Execution Tiers & Model Profiles (`rig profile`)
 
-`agent-rig` organizes work across four canonical execution tiers:
-- **`architect`** — Main session / Tech Lead (interactive milestone/backlog grounding, fresh-session handoff, triage, backlog/doc auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
+`agent-rig` organizes work across four canonical execution tiers ([`rules/AGENTS.md`](rules/AGENTS.md)):
+- **`architect`** — Main session / Tech Lead (interactive milestone/backlog grounding, fresh-session handoff, triage, backlog/doc/code auditing, repo onboarding, session wrap-up, ADR authoring, and handling Worker stop triggers).
 - **`worker`** — Isolated implementation subagents in [`agents/worker.md`](agents/worker.md) under [`skills/dispatch/SKILL.md`](skills/dispatch/SKILL.md).
 - **`verifier`** — Cold audit subagent in [`agents/verifier.md`](agents/verifier.md).
 - **`utility`** — Fast mechanical procedures ([`skills/merge-to-main/SKILL.md`](skills/merge-to-main/SKILL.md), [`skills/rig-update/SKILL.md`](skills/rig-update/SKILL.md), [`skills/secure-credential-handoff/SKILL.md`](skills/secure-credential-handoff/SKILL.md)) and targeted read-only research subagents.
@@ -354,7 +354,7 @@ clusters/**/kubeconfig*
 
 ### 3. Secret-Exposure Bump-Stop (`hooks/guard-secret-exposure.mjs`)
 
-Under [`docs/adr/0004-strict-unrigged-repository-isolation.md`](docs/adr/0004-strict-unrigged-repository-isolation.md), `hooks/guard-secret-exposure.mjs` (~235 lines) activates whenever `cwd` or the target path resides in a rigged repository, leaving unrigged repositories untouched while catching accidental transcript leaks:
+Under [`docs/adr/0004-strict-unrigged-repository-isolation.md`](docs/adr/0004-strict-unrigged-repository-isolation.md), `hooks/guard-secret-exposure.mjs` (~215 lines) activates whenever `cwd` or the target path resides in a rigged repository, leaving unrigged repositories untouched while catching accidental transcript leaks:
 
 - **File-read & search tools (`read_file`/`view_file`/`view_file_outline`/`view_code_item`/`Read`, `grep_search`/`Grep`):**
   Refuses (`deny`) reads of `.rig/deny`-matched paths—including `$HOME` credential stores in `templates/deny.default` (`~/.ssh/id_*`, `~/.gnupg/**`, `~/.aws/credentials`, `~/.config/sops/age/**`, `~/.kube/config`, `~/.config/rclone/rclone.conf`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.docker/config.json`, `~/.config/gh/hosts.yml`) and repo secret globs (`.env`, `.env.*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.agekey`, `*.tfstate`, `*.tfstate.*`, `*vault_pass*`)—and refuses searches targeting denied paths or secret-matching `glob`/`Includes` filters, while permitting directory-level searches on repository roots.
@@ -393,8 +393,9 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 - [`agents/worker.md`](agents/worker.md) — Isolated Worker subagent prompt, line-level epistemic hygiene, and five hard stop triggers.
 - [`agents/verifier.md`](agents/verifier.md) — Cold Verifier subagent prompt and `VERDICT: PASS | FAIL` checklist (runs tests live, strictly read-only for code).
 - [`wrap-up`](skills/wrap-up/SKILL.md) — End-of-session checkpoint:
-  verifies git/worktree cleanliness and test gates, routes undocumented decisions and deferred follow-ups directly on `main` to ADRs or actionability tiers in [`docs/backlog.md`](docs/backlog.md), re-tiers items for passive drift, and checks whether a cold-session [`doc-audit`](skills/doc-audit/SKILL.md) is due.
+  verifies git/worktree cleanliness and test gates, routes undocumented decisions and deferred follow-ups directly on `main` to ADRs or actionability tiers in [`docs/backlog.md`](docs/backlog.md), re-tiers items for passive drift, and checks whether a cold-session [`doc-audit`](skills/doc-audit/SKILL.md) or [`code-audit`](skills/code-audit/SKILL.md) is due.
 - [`doc-audit`](skills/doc-audit/SKILL.md) — Audits documentation and [`docs/backlog.md`](docs/backlog.md) for mixed lifecycles (stable decisions vs. chronological slice logs), duplicate prose, stale code claims, and ADR rejections, and updates the `last-doc-audit` tracking stamp.
+- [`code-audit`](skills/code-audit/SKILL.md) — Runs a cold, read-only cross-slice and legacy code audit against written rules, proposes mechanical guardrails, dispatchable cleanup slices, and a unified execution plan, updates the `last-code-audit` tracking stamp after user approval, and emits clean-trunk execution handoff prompt(s).
 - [`rig-onboard`](skills/rig-onboard/SKILL.md) — Onboards an existing repository with legacy agent files (CLAUDE.md), decision logs, or backlog into agent-rig conventions without dual-convention state.
 - [`rig-update`](skills/rig-update/SKILL.md) — Global harness and clean-trunk repository asset update and verification procedure.
 - [`merge-to-main`](skills/merge-to-main/SKILL.md) — Safe worktree-to-`main` merge procedure.
@@ -405,7 +406,7 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 - `hooks/lib/shell-parser.mjs` — Zero-dependency shell parser extracting command lists, pipeline stages, wrappers, subshells, nested shells, `cd` segments, and lightweight stdout redirection detection (`hasStdoutRedirect`).
 - `hooks/lib/deny-policy.mjs` — Pure `.gitignore`-style `.rig/deny` policy engine supporting `@defaults` inheritance from `templates/deny.default`, last-match-wins path/directory globs, `!pattern` negations, `.rig/deny.local` overrides, and `--stealth` `repoRoot` resolution.
 - `hooks/lib/remote-allowlist.mjs` — Repo-scoped expiring remote host allowlist (`<git-common-dir>/rig/allowed-remotes.json`, managed via `rig allow remote`, default `24h` TTL) plus `~/.ssh/config` `# agent-rig: allow` manual fallback parser.
-- `hooks/guard-secret-exposure.mjs` — Thin (~235-line) ergonomic bump-stop refusing (`deny`) `Read`/`Grep` calls on `.rig/deny` paths and the three high-frequency shell slips governed by [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
+- `hooks/guard-secret-exposure.mjs` — Thin (~215-line) ergonomic bump-stop refusing (`deny`) `Read`/`Grep` calls on `.rig/deny` paths and the three high-frequency shell slips governed by [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
 - `hooks/guard-remote-mutation.mjs` — Prompts (`ask`) before unallowlisted remote/shared-state commands (`ssh` family, remote `docker`, `crontab`, `git push` to `main`/`--force`, mutating `gh`/`rig allow` calls) and non-offline IaC invocations (`ansible`, `terraform`/`tofu`/`terragrunt`, `kubectl`, `helm`, remote `rclone`) governed by [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md).
 - `hooks/guard-main-checkout-edits.mjs` — Refuses (`deny`) code file edits in the root checkout while permitting `README.md`, `AGENTS.md` project context, and `docs/` edits, refuses agent edits to `.rig/deny` and `.rig/deny.local` (just like managed `AGENTS.md` blocks), and auto-attaches `core.hooksPath` in fresh clones.
 - `hooks/guard-symlinked-node-modules.mjs` — Refuses (`deny`) `npm`, `pnpm`, `yarn`, and `bun` installs when `node_modules` is a shared symlink (including `cd .worktrees/<slug> && npm install` chains).
@@ -427,4 +428,4 @@ Alongside SSH/SCP/SFTP/rsync (`rig allow remote <host>` and `~/.ssh/config` `# a
 npm test
 ```
 
-`npm test` runs the full `node:test` suite (`tests/*.test.mjs`: `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/cli.test.mjs`, `tests/demarcated-stealth-integration.test.mjs`, `tests/denyPolicy.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`, `tests/docsIndexCollectionsAndDescriptions.test.mjs`, `tests/gitHooks.test.mjs`, `tests/guard-main-checkout-edits.test.mjs`, `tests/guard-remote-mutation.test.mjs`, `tests/guard-secret-exposure.test.mjs`, `tests/guard-symlinked-node-modules.test.mjs`, `tests/hookIo.test.mjs`, `tests/reflowDocs.test.mjs`, `tests/shellParser.test.mjs`, and `tests/skills.test.mjs`), followed by `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs --check`.
+`npm test` runs the full `node:test` suite (`tests/*.test.mjs`), followed by `scripts/check-doc-links.mjs` and `scripts/reflow-docs.mjs --check`.

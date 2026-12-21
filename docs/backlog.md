@@ -14,6 +14,12 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
+- **Add `--home <dir>` flag parity to `rig hook pre-commit` in `bin/rig.mjs`:**
+  In `bin/rig.mjs`, `runPreCommitHook` already accepts `{ homeDir }`, but the `rig hook pre-commit` CLI branch (`lines 4460–4468`) calls `runPreCommitHook(pos)` without parsing `--home <dir>` (unlike `init`, `attach`, `eject`, `verify-stamp`, and `status`).
+  Parse `--home <dir>` via `parseCliArgs(args.slice(2), ['--home'])`, forward `{ homeDir }` to `runPreCommitHook`, sync usage strings in the header comment and `main()`, and add a CLI regression test in `tests/gitHooks.test.mjs` or `tests/cli.test.mjs`.
+  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`, `tests/gitHooks.test.mjs`.
+  Verification: `npm test`.
+
 - **Harden remaining fence and frontmatter edge cases in `scripts/build-agensi.mjs` and `scripts/check-doc-links.mjs`:**
   In `scripts/build-agensi.mjs`, `verifySkillPackage` (`lines 586, 631`) still matches only `` /^\s*```/ `` rather than CommonMark tilde (`~~~`) and length-matched fences. In `scripts/check-doc-links.mjs`, `isRigged` (`lines 701–704`) uses substring `.includes(...)` instead of standalone-line marker checks outside fenced code blocks, and `extractManagedBlock` (`line 53`) does not skip leading YAML frontmatter lines. Align `verifySkillPackage` fence parsing with CommonMark backtick/tilde fences, update `isRigged` and `extractManagedBlock` to respect standalone markers and YAML frontmatter while keeping `scripts/check-doc-links.mjs` standalone with zero relative imports, and add regression tests in `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, and `tests/docsIndexAndAdrStatus.test.mjs`. Core files: `scripts/build-agensi.mjs`, `scripts/check-doc-links.mjs`, `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`. Verification: `npm test`.
 

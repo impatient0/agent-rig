@@ -3612,7 +3612,7 @@ test('CLI usage output and header comment keep [--home <dir>] parity with main()
 
   const headerLines = readFileSync(path.join(RIG_ROOT, 'bin/rig.mjs'), 'utf8')
     .split('\n')
-    .slice(2, 20)
+    .slice(2, 21)
     .map((l) => l.replace(/^\/\/\s*/, '').trim());
   assert.deepEqual(bodyLines, headerLines);
 
@@ -3628,6 +3628,7 @@ test('CLI usage output and header comment keep [--home <dir>] parity with main()
     ['rig eject ', true],
     ['rig hook pre-commit ', false],
     ['rig verify-stamp ', true],
+    ['rig context ', true],
     ['rig allow remote <host>', false],
     ['rig allow remote --list ', true],
     ['rig allow remote --revoke ', false],
@@ -4135,6 +4136,110 @@ test('checkRepoPendingUpdates flags and updateRepo prunes legacy .rig/hooks/hook
     assert.equal(pendingAfter.hasPendingUpdates, false, JSON.stringify(pendingAfter.pendingFiles));
   } finally {
     cleanup();
+  }
+});
+
+test('CLI rig context reads latest completed PLANNER_RESPONSE tokens and handles edge cases', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-context-home-'));
+  const convId = 'conv-1234-abcd';
+  const logsDir = path.join(fakeHome, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
+  const transcriptPath = path.join(logsDir, 'transcript.jsonl');
+
+  const runContextCli = (cliArgs, extraEnv = {}) => {
+    const env = { ...process.env, HOME: fakeHome, ...extraEnv };
+    if (!Object.prototype.hasOwnProperty.call(extraEnv, 'ANTIGRAVITY_CONVERSATION_ID')) {
+      delete env.ANTIGRAVITY_CONVERSATION_ID;
+    }
+    return spawnSync(process.execPath, [path.join(RIG_ROOT, 'bin/rig.mjs'), 'context', ...cliArgs], {
+      encoding: 'utf8',
+      env,
+    });
+  };
+
+  try {
+    // 1. Missing env var and no --conversation-id -> unavailable (exit 1)
+    const missingEnvRes = runContextCli(['--home', fakeHome, '--json']);
+    assert.equal(missingEnvRes.status, 1);
+    const missingEnvJson = JSON.parse(missingEnvRes.stdout);
+    assert.equal(missingEnvJson.available, false);
+    assert.match(missingEnvJson.reason, /ANTIGRAVITY_CONVERSATION_ID/);
+
+    // 2. Path traversal conversation ID rejected
+    const badIdCli = runContextCli(['--conversation-id', '../escape', '--home', fakeHome, '--json']);
+    assert.equal(badIdCli.status, 1);
+    const badIdJson = JSON.parse(badIdCli.stdout);
+    assert.equal(badIdJson.available, false);
+    assert.match(badIdJson.reason, /Invalid conversation ID/);
+
+    // 3. Missing transcript file -> unavailable
+    const missingFileRes = runContextCli(['--conversation-id', convId, '--home', fakeHome]);
+    assert.equal(missingFileRes.status, 1);
+    assert.match(missingFileRes.stderr, /rig context: unavailable/);
+
+    // 4. Transcript with multiple PLANNER_RESPONSE rows, a GENERIC tool-output row
+    //    mentioning "PLANNER_RESPONSE" in its content, an in-progress PLANNER_RESPONSE
+    //    lacking token fields, and a trailing partial JSONL line -> returns ONLY latest
+    //    completed PLANNER_RESPONSE (never sums across turns, never matches tool output).
+    mkdirSync(logsDir, { recursive: true });
+    const rows = [
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'start' }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-neon-high',
+        input_tokens: 90000,
+        cache_read_tokens: 0,
+        output_tokens: 400,
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-neon-high',
+        input_tokens: 4200,
+        cache_read_tokens: 120800,
+        output_tokens: 250,
+      }),
+      JSON.stringify({
+        step_index: 3,
+        type: 'GENERIC',
+        content: '{"type":"PLANNER_RESPONSE","input_tokens":999999,"cache_read_tokens":999999}',
+      }),
+      JSON.stringify({
+        step_index: 4,
+        type: 'PLANNER_RESPONSE',
+        status: 'RUNNING',
+      }),
+      '{"step_index":5,"type":"PLANNER_RESPONSE","input_tokens":',
+    ];
+    writeFileSync(transcriptPath, `${rows.join('\n')}\n`, 'utf8');
+
+    // Via ANTIGRAVITY_CONVERSATION_ID env var (text output)
+    const okTextRes = runContextCli(['--home', fakeHome], { ANTIGRAVITY_CONVERSATION_ID: convId });
+    assert.equal(okTextRes.status, 0, okTextRes.stderr);
+    assert.match(okTextRes.stdout, /rig context: 125000 tokens \(~125k; input=4200, cache_read=120800, step=2\)/);
+
+    // Via --conversation-id flag (JSON output)
+    const okJsonRes = runContextCli(['--conversation-id', convId, '--home', fakeHome, '--json']);
+    assert.equal(okJsonRes.status, 0, okJsonRes.stderr);
+    const parsed = JSON.parse(okJsonRes.stdout);
+    assert.equal(parsed.available, true);
+    assert.equal(parsed.tokens, 125000);
+    assert.equal(parsed.inputTokens, 4200);
+    assert.equal(parsed.cacheReadTokens, 120800);
+    assert.equal(parsed.outputTokens, 250);
+    assert.equal(parsed.stepIndex, 2);
+    assert.equal(parsed.model, 'gemini-4-neon-high');
+    assert.equal(parsed.transcriptPath, transcriptPath);
+
+    // 5. Transcript with no PLANNER_RESPONSE token entries -> unavailable
+    writeFileSync(transcriptPath, `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'hi' })}\n`, 'utf8');
+    const noPlannerCli = runContextCli(['--conversation-id', convId, '--home', fakeHome, '--json']);
+    assert.equal(noPlannerCli.status, 1);
+    const noPlannerJson = JSON.parse(noPlannerCli.stdout);
+    assert.equal(noPlannerJson.available, false);
+    assert.match(noPlannerJson.reason, /No PLANNER_RESPONSE entry/);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 

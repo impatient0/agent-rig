@@ -3626,7 +3626,7 @@ test('CLI usage output and header comment keep [--home <dir>] parity with main()
     ['rig init ', true],
     ['rig attach ', true],
     ['rig eject ', true],
-    ['rig hook pre-commit ', false],
+    ['rig hook pre-commit ', true],
     ['rig verify-stamp ', true],
     ['rig context ', true],
     ['rig allow remote <host>', false],
@@ -4164,6 +4164,211 @@ test('checkRepoPendingUpdates flags and updateRepo prunes legacy .rig/hooks/hook
 
     const pendingAfter = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
     assert.equal(pendingAfter.hasPendingUpdates, false, JSON.stringify(pendingAfter.pendingFiles));
+  } finally {
+    cleanup();
+  }
+});
+
+test('updateRepo autoCommit isolates HOME and XDG env vars and ignores host ~/.gitconfig when homeDir is false', () => {
+  const { root, git, cleanup } = makeRepoWithHistory('rig-upd-autocommit-iso-');
+  const noIdentityRepo = mkdtempSync(path.join(tmpdir(), 'rig-upd-autocommit-noid-'));
+  const fakeHostHome = mkdtempSync(path.join(tmpdir(), 'rig-upd-autocommit-iso-host-'));
+  const fakeXdgConfig = path.join(fakeHostHome, 'xdg-config');
+  const fakeXdgCache = path.join(fakeHostHome, 'xdg-cache');
+  const customHooksDir = path.join(root, '.custom-hooks');
+  const capturedEnvFile = path.join(fakeHostHome, 'captured-env.json');
+  const hostLocalBin = path.join(fakeHostHome, '.local', 'bin');
+  const hostStatePath = path.join(fakeHostHome, '.config', 'agent-rig', 'state.json');
+  const rigModuleUrl = pathToFileURL(path.join(RIG_ROOT, 'bin/rig.mjs')).href;
+  try {
+    mkdirSync(hostLocalBin, { recursive: true });
+    mkdirSync(fakeXdgConfig, { recursive: true });
+    mkdirSync(fakeXdgCache, { recursive: true });
+    mkdirSync(customHooksDir, { recursive: true });
+    writeFileSync(
+      path.join(fakeHostHome, '.gitconfig'),
+      '[user]\n  name = Host User\n  email = host@example.com\n',
+    );
+
+    // Part A: repo with local git identity; capture subprocess HOME, os.homedir(), XDG vars, and PATH
+    const captureScriptPath = path.join(customHooksDir, 'capture-env.mjs');
+    writeFileSync(
+      captureScriptPath,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { homedir } from 'node:os';",
+        `writeFileSync(${JSON.stringify(capturedEnvFile)}, JSON.stringify({`,
+        '  home: process.env.HOME ?? null,',
+        '  nodeHome: homedir(),',
+        '  xdgConfigHome: process.env.XDG_CONFIG_HOME ?? null,',
+        '  xdgCacheHome: process.env.XDG_CACHE_HOME ?? null,',
+        '  path: process.env.PATH ?? "",',
+        '}));',
+        '',
+      ].join('\n'),
+    );
+    const hookScript = path.join(customHooksDir, 'pre-commit');
+    writeFileSync(
+      hookScript,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(captureScriptPath)}\n`,
+    );
+    chmodSync(hookScript, 0o755);
+
+    initRepo(root, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+    const staleModels = path.join(root, '.rig/templates/models.json');
+    writeFileSync(staleModels, '{}\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'seed rig assets and stale models.json');
+    git(root, 'config', 'core.hooksPath', customHooksDir);
+
+    const probeEnvCapture = [
+      `import assert from 'node:assert/strict';`,
+      `import { updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const res = updateRepo(${JSON.stringify(root)}, { harness: 'claude', autoCommit: true, homeDir: false });`,
+      `assert.equal(res.committed, true, res.commitError || 'expected autoCommit to succeed');`,
+    ].join('\n');
+    const subCapture = spawnSync(process.execPath, ['--input-type=module', '-e', probeEnvCapture], {
+      env: {
+        ...process.env,
+        HOME: fakeHostHome,
+        XDG_CONFIG_HOME: fakeXdgConfig,
+        XDG_CACHE_HOME: fakeXdgCache,
+      },
+      encoding: 'utf8',
+    });
+    assert.equal(subCapture.status, 0, `${subCapture.stdout}${subCapture.stderr}`);
+    const captured = JSON.parse(readFileSync(capturedEnvFile, 'utf8'));
+    assert.ok(captured.home && captured.home !== fakeHostHome, `expected isolated HOME, got ${captured.home}`);
+    assert.equal(captured.nodeHome, captured.home);
+    assert.equal(existsSync(captured.home), false, 'ephemeral autoCommit HOME should be cleaned up');
+    assert.equal(captured.xdgConfigHome, null);
+    assert.equal(captured.xdgCacheHome, null);
+    assert.equal(captured.path.split(':').includes(hostLocalBin), false);
+    assert.equal(existsSync(hostStatePath), false);
+
+    // Part B: repo without local user.name/user.email must not inherit identity from host ~/.gitconfig
+    const idEnv = {
+      ...process.env,
+      HOME: fakeHostHome,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Seed User',
+      GIT_AUTHOR_EMAIL: 'seed@example.com',
+      GIT_COMMITTER_NAME: 'Seed User',
+      GIT_COMMITTER_EMAIL: 'seed@example.com',
+    };
+    const gitNoId = (...args) => spawnSync('git', args, { cwd: noIdentityRepo, encoding: 'utf8', env: idEnv });
+    gitNoId('init', '-q', '-b', 'main');
+    writeFileSync(path.join(noIdentityRepo, 'app.js'), 'console.log(1);\n');
+    initRepo(noIdentityRepo, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+    const noIdStale = path.join(noIdentityRepo, '.rig/templates/models.json');
+    writeFileSync(noIdStale, '{}\n');
+    gitNoId('add', '-A');
+    assert.equal(gitNoId('commit', '-qm', 'seed repo without local identity').status, 0);
+
+    const isolatedSubEnv = {
+      ...process.env,
+      HOME: fakeHostHome,
+      GIT_CONFIG_NOSYSTEM: '1',
+    };
+    for (const key of [
+      'GIT_AUTHOR_NAME',
+      'GIT_AUTHOR_EMAIL',
+      'GIT_COMMITTER_NAME',
+      'GIT_COMMITTER_EMAIL',
+      'EMAIL',
+      'GIT_CONFIG_GLOBAL',
+      'XDG_CONFIG_HOME',
+      'XDG_CACHE_HOME',
+    ]) {
+      delete isolatedSubEnv[key];
+    }
+
+    const probeNoGitconfig = [
+      `import assert from 'node:assert/strict';`,
+      `import { updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const res = updateRepo(${JSON.stringify(noIdentityRepo)}, { harness: 'claude', autoCommit: true, homeDir: false });`,
+      `assert.equal(res.committed, false, 'expected autoCommit without local git identity to fail under homeDir: false');`,
+      `assert.match(res.commitError || '', /Author identity unknown|unable to auto-detect email address/i);`,
+    ].join('\n');
+    const subNoGitconfig = spawnSync(process.execPath, ['--input-type=module', '-e', probeNoGitconfig], {
+      env: isolatedSubEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(subNoGitconfig.status, 0, `${subNoGitconfig.stdout}${subNoGitconfig.stderr}`);
+    assert.equal(existsSync(hostStatePath), false);
+
+    // Confirm homeDir: null still inherits host ~/.gitconfig
+    assert.equal(gitNoId('reset', '--hard', '-q', 'HEAD').status, 0);
+    const probeWithHostGitconfig = [
+      `import assert from 'node:assert/strict';`,
+      `import { updateRepo } from ${JSON.stringify(rigModuleUrl)};`,
+      `const res = updateRepo(${JSON.stringify(noIdentityRepo)}, { harness: 'claude', autoCommit: true, homeDir: null });`,
+      `assert.equal(res.committed, true, res.commitError || 'expected homeDir: null to read host ~/.gitconfig');`,
+    ].join('\n');
+    const subWithHostGitconfig = spawnSync(process.execPath, ['--input-type=module', '-e', probeWithHostGitconfig], {
+      env: isolatedSubEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(subWithHostGitconfig.status, 0, `${subWithHostGitconfig.stdout}${subWithHostGitconfig.stderr}`);
+  } finally {
+    cleanup();
+    rmSync(noIdentityRepo, { recursive: true, force: true });
+    rmSync(fakeHostHome, { recursive: true, force: true });
+  }
+});
+
+test('checkRepoPendingUpdates flags and updateRepo removes dangling symlinks at LEGACY_VENDORED_RIG_FILES paths', () => {
+  const { root, git, cleanup } = makeRepoWithHistory('rig-legacy-dangling-symlink-');
+  const legacyRelPaths = [
+    '.rig/templates/models.json',
+    '.rig/templates/rig-config.default.json',
+    '.rig/hooks/hook-io.mjs',
+  ];
+  try {
+    initRepo(root, { selfContained: true, worktrees: false, harness: 'claude', homeDir: false });
+    const legacyPaths = legacyRelPaths.map((rel) => path.join(root, rel));
+    const canonicalHookIo = path.join(root, '.rig/hooks/lib/hook-io.mjs');
+    assert.equal(existsSync(canonicalHookIo), true);
+
+    for (const legacyPath of legacyPaths) {
+      symlinkSync(path.join(root, 'does-not-exist', path.basename(legacyPath)), legacyPath);
+      assert.equal(existsSync(legacyPath), false);
+      assert.equal(lstatSync(legacyPath).isSymbolicLink(), true);
+    }
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'seed dangling legacy vendored symlinks');
+
+    const pendingBefore = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
+    assert.equal(pendingBefore.hasPendingUpdates, true);
+    for (const legacyPath of legacyPaths) {
+      assert.ok(pendingBefore.pendingFiles.includes(legacyPath), `expected pendingFiles to include ${legacyPath}`);
+    }
+
+    const upd = updateRepo(root, { harness: 'claude', homeDir: false, autoCommit: true });
+    assert.equal(upd.committed, true, upd.commitError || 'expected dangling symlink cleanup to auto-commit');
+    assert.equal(existsSync(canonicalHookIo), true);
+    for (const legacyPath of legacyPaths) {
+      assert.ok(upd.removed.includes(legacyPath), `expected removed to include ${legacyPath}`);
+      assert.throws(() => lstatSync(legacyPath), { code: 'ENOENT' });
+    }
+
+    const pendingAfter = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
+    assert.equal(pendingAfter.hasPendingUpdates, false, JSON.stringify(pendingAfter.pendingFiles));
+
+    // Also verify untracked dangling symlink detection and cleanup
+    const untrackedLegacy = path.join(root, '.rig/hooks/hook-io.mjs');
+    symlinkSync(path.join(root, 'missing-untracked-target'), untrackedLegacy);
+    assert.equal(existsSync(untrackedLegacy), false);
+    assert.equal(lstatSync(untrackedLegacy).isSymbolicLink(), true);
+
+    const pendingUntracked = checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false });
+    assert.equal(pendingUntracked.hasPendingUpdates, true);
+    assert.ok(pendingUntracked.pendingFiles.includes(untrackedLegacy));
+
+    const updUntracked = updateRepo(root, { harness: 'claude', homeDir: false, autoCommit: false });
+    assert.ok(updUntracked.removed.includes(untrackedLegacy));
+    assert.throws(() => lstatSync(untrackedLegacy), { code: 'ENOENT' });
+    assert.equal(checkRepoPendingUpdates(root, { harness: 'claude', homeDir: false }).hasPendingUpdates, false);
   } finally {
     cleanup();
   }

@@ -3683,6 +3683,36 @@ test('installRig does not record installedSkills when selectedIds is empty while
   }
 });
 
+test('installRig replaces stale installedSkills in state.json and unions RETIRED_RIG_SKILLS into obsoleteSkills', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-install-retired-home-'));
+  try {
+    mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
+    const retiredDir = path.join(fakeHome, '.claude', 'skills', 'backlog-audit');
+    const customDir = path.join(fakeHome, '.claude', 'skills', 'user-custom-skill');
+    mkdirSync(retiredDir, { recursive: true });
+    writeFileSync(path.join(retiredDir, 'SKILL.md'), '# Retired\n', 'utf8');
+    mkdirSync(customDir, { recursive: true });
+    writeFileSync(path.join(customDir, 'SKILL.md'), '# Custom\n', 'utf8');
+
+    // Seed stale retired skill in state.json
+    writeRigState(fakeHome, { installedHarnesses: ['antigravity'], installedSkills: ['backlog-audit', 'dispatch'] });
+
+    // 1. Installing Antigravity replaces installedSkills in state.json (dropping retired 'backlog-audit')
+    installRig({ homeDir: fakeHome, harnesses: ['antigravity'] });
+    const afterAgyState = readRigState(fakeHome);
+    assert.equal(afterAgyState.installedSkills.includes('backlog-audit'), false);
+    assert.deepEqual(afterAgyState.installedSkills, listSkills(path.join(RIG_ROOT, 'skills')));
+
+    // 2. Installing Claude afterward still prunes retired 'backlog-audit' via RETIRED_RIG_SKILLS without touching user skills
+    const claudeRes = installRig({ homeDir: fakeHome, harnesses: ['claude'] });
+    assert.equal(existsSync(retiredDir), false);
+    assert.ok(claudeRes.pruned.includes(retiredDir));
+    assert.equal(existsSync(path.join(customDir, 'SKILL.md')), true);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
 test('checkRepoPendingUpdates and updateRepo preserve homeDir: false and ignore host config and mirrors', () => {
   const envHome = mkdtempSync(path.join(tmpdir(), 'rig-home-false-env-'));
   const mirrorHome = mkdtempSync(path.join(tmpdir(), 'rig-home-false-mirror-'));

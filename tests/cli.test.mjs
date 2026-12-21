@@ -296,7 +296,7 @@ test('detectHarnesses, installRig, and updateRig manage state, hydrate roles, an
     const upd = updateRig({ homeDir: fakeHome, nodeBin: '/mock/node/updated' });
     assert.deepEqual(upd.installedHarnesses, ['antigravity', 'claude']);
     assert.deepEqual(upd.pruned, [dangling]);
-    assert.equal(existsSync(dangling), false);
+    assert.throws(() => lstatSync(dangling), { code: 'ENOENT' });
     assert.equal(upd.linked.length, 0);
     assert.ok(upd.skipped.length >= 1);
 
@@ -397,7 +397,7 @@ test('installRig and updateRig manage ~/.gemini/antigravity/bin rig wrapper and 
     assert.ok(res3.skipped.includes(agyNode));
     assert.ok(res3.skipped.includes(agyNpm));
     assert.ok(res3.pruned.includes(dangling));
-    assert.equal(existsSync(dangling), false);
+    assert.throws(() => lstatSync(dangling), { code: 'ENOENT' });
 
     // 3. installRig with nodeBin: 'node' does not create node or npm symlinks
     const fakeHomeSystem = mkdtempSync(path.join(tmpdir(), 'rig-agy-sys-home-'));
@@ -3230,6 +3230,7 @@ test('initRepo and installForClaude forward explicit rigRoot consistently', () =
 
     const installRes = installRig({ harnesses: ['claude'], homeDir: fakeHome, rigRoot: customRigRoot });
     assert.ok(installRes.pruned.includes(danglingCustomHook));
+    assert.throws(() => lstatSync(danglingCustomHook), { code: 'ENOENT' });
     assert.equal(lstatSync(danglingOtherHook).isSymbolicLink(), true);
   } finally {
     rmSync(customRigRoot, { recursive: true, force: true });
@@ -4475,6 +4476,165 @@ test('CLI rig context reads latest completed PLANNER_RESPONSE tokens and handles
     assert.match(noPlannerJson.reason, /No PLANNER_RESPONSE entry/);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('dangling symlinks are deleted on disk across prune, link, copy, install, update, and eject paths on Node 24+', () => {
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-dangling-home-'));
+  const workDir = mkdtempSync(path.join(tmpdir(), 'rig-dangling-work-'));
+  const repoDir = mkdtempSync(path.join(tmpdir(), 'rig-dangling-repo-'));
+  try {
+    // 1. pruneDanglingRigSymlinks (~/.local/bin), pruneRigSymlinks (claude/codex/cursor),
+    //    writeHydratedFile, copyOrHydrateDir, pruneMissingRigEntries, and wrapper/pluginDir replacement
+    const localBinDir = path.join(fakeHome, '.local/bin');
+    const agyBinDir = path.join(fakeHome, '.gemini/antigravity/bin');
+    const agyPluginsDir = path.join(fakeHome, '.gemini/config/plugins');
+    const agyPluginDir = path.join(agyPluginsDir, 'agent-rig');
+    const claudeDir = path.join(fakeHome, '.claude');
+    const codexDir = path.join(fakeHome, '.codex');
+    const cursorDir = path.join(fakeHome, '.cursor');
+    for (const d of [
+      localBinDir,
+      agyBinDir,
+      agyPluginsDir,
+      path.join(claudeDir, 'skills'),
+      path.join(claudeDir, 'agents'),
+      path.join(claudeDir, 'rules'),
+      path.join(codexDir, 'skills'),
+      path.join(cursorDir, 'rules'),
+    ]) {
+      mkdirSync(d, { recursive: true });
+    }
+
+    const danglingLocalBin = path.join(localBinDir, 'dangling-rig');
+    symlinkSync(path.join(RIG_ROOT, 'bin/does-not-exist'), danglingLocalBin);
+    const danglingClaudeSkill = path.join(claudeDir, 'skills/removed-skill');
+    symlinkSync(path.join(RIG_ROOT, 'skills/does-not-exist'), danglingClaudeSkill);
+    const danglingClaudeAgent = path.join(claudeDir, 'agents/removed.md');
+    symlinkSync(path.join(RIG_ROOT, 'agents/does-not-exist.md'), danglingClaudeAgent);
+    const danglingClaudeRule = path.join(claudeDir, 'rules/removed.md');
+    symlinkSync(path.join(RIG_ROOT, 'rules/does-not-exist.md'), danglingClaudeRule);
+    const danglingCodexSkill = path.join(codexDir, 'skills/removed-skill');
+    symlinkSync(path.join(RIG_ROOT, 'skills/does-not-exist'), danglingCodexSkill);
+    const danglingCursorRule = path.join(cursorDir, 'rules/removed.md');
+    symlinkSync(path.join(RIG_ROOT, 'rules/does-not-exist.md'), danglingCursorRule);
+    const unrelatedDangling = path.join(claudeDir, 'skills/unrelated-dangling');
+    symlinkSync(path.join(workDir, 'outside-missing'), unrelatedDangling);
+
+    // Dangling symlinks at install destinations pointing outside RIG_ROOT must be unlinked, not followed
+    const missingLocalRigTarget = path.join(workDir, 'missing-local-rig');
+    const localBinRig = path.join(localBinDir, 'rig');
+    symlinkSync(missingLocalRigTarget, localBinRig);
+    const missingAgyRigTarget = path.join(workDir, 'missing-agy-rig');
+    const agyRig = path.join(agyBinDir, 'rig');
+    symlinkSync(missingAgyRigTarget, agyRig);
+    const missingPluginTarget = path.join(workDir, 'missing-plugin-dir');
+    symlinkSync(missingPluginTarget, agyPluginDir);
+    const missingAgentTarget = path.join(workDir, 'missing-verifier-target.md');
+    const claudeVerifier = path.join(claudeDir, 'agents/verifier.md');
+    symlinkSync(missingAgentTarget, claudeVerifier);
+    const missingSkillTarget = path.join(workDir, 'missing-dispatch-target');
+    const claudeDispatch = path.join(claudeDir, 'skills/dispatch');
+    symlinkSync(missingSkillTarget, claudeDispatch);
+
+    const installRes = installRig({ homeDir: fakeHome, harnesses: ['antigravity', 'claude', 'codex', 'cursor'] });
+    for (const prunedPath of [
+      danglingLocalBin,
+      danglingClaudeSkill,
+      danglingClaudeAgent,
+      danglingClaudeRule,
+      danglingCodexSkill,
+      danglingCursorRule,
+    ]) {
+      assert.ok(installRes.pruned.includes(prunedPath), `expected pruned to include ${prunedPath}`);
+      assert.throws(() => lstatSync(prunedPath), { code: 'ENOENT' });
+    }
+    assert.equal(lstatSync(unrelatedDangling).isSymbolicLink(), true);
+
+    assert.equal(lstatSync(localBinRig).isSymbolicLink(), false);
+    assert.equal(lstatSync(localBinRig).isFile(), true);
+    assert.throws(() => lstatSync(missingLocalRigTarget), { code: 'ENOENT' });
+    assert.equal(lstatSync(agyRig).isSymbolicLink(), false);
+    assert.equal(lstatSync(agyRig).isFile(), true);
+    assert.throws(() => lstatSync(missingAgyRigTarget), { code: 'ENOENT' });
+    assert.equal(lstatSync(agyPluginDir).isSymbolicLink(), false);
+    assert.equal(lstatSync(agyPluginDir).isDirectory(), true);
+    assert.throws(() => lstatSync(missingPluginTarget), { code: 'ENOENT' });
+    assert.equal(lstatSync(claudeVerifier).isSymbolicLink(), false);
+    assert.equal(lstatSync(claudeVerifier).isFile(), true);
+    assert.throws(() => lstatSync(missingAgentTarget), { code: 'ENOENT' });
+    assert.equal(lstatSync(claudeDispatch).isSymbolicLink(), false);
+    assert.equal(lstatSync(claudeDispatch).isDirectory(), true);
+    assert.ok(existsSync(path.join(claudeDispatch, 'SKILL.md')));
+    assert.throws(() => lstatSync(missingSkillTarget), { code: 'ENOENT' });
+
+    // 2. pruneMissingRigEntries removes dangling symlink in Antigravity plugin skills dir
+    const danglingAgySkill = path.join(agyPluginDir, 'skills/removed-skill');
+    symlinkSync(path.join(workDir, 'missing-agy-skill'), danglingAgySkill);
+    assert.equal(lstatSync(danglingAgySkill).isSymbolicLink(), true);
+    const agyUpdate = updateRig({ homeDir: fakeHome });
+    assert.ok(agyUpdate.pruned.includes(danglingAgySkill));
+    assert.throws(() => lstatSync(danglingAgySkill), { code: 'ENOENT' });
+
+    // 3. linkSafe replaces an existing dangling symlink under force: true (and skips under force: false)
+    const realTarget = path.join(workDir, 'real-target.txt');
+    writeFileSync(realTarget, 'ok\n');
+    const danglingLink = path.join(workDir, 'dangling-link.txt');
+    const oldMissingTarget = path.join(workDir, 'old-missing-target.txt');
+    symlinkSync(oldMissingTarget, danglingLink);
+    const skipLinked = [];
+    const skipList = [];
+    assert.equal(linkSafe(realTarget, danglingLink, { force: false, linked: skipLinked, skipped: skipList }), false);
+    assert.deepEqual(skipList, [danglingLink]);
+    assert.equal(readlinkSync(danglingLink), oldMissingTarget);
+
+    const forceLinked = [];
+    const forceSkipped = [];
+    assert.equal(linkSafe(realTarget, danglingLink, { force: true, linked: forceLinked, skipped: forceSkipped }), true);
+    assert.deepEqual(forceLinked, [danglingLink]);
+    assert.equal(lstatSync(danglingLink).isSymbolicLink(), true);
+    assert.equal(readlinkSync(danglingLink), realTarget);
+    assert.throws(() => lstatSync(oldMissingTarget), { code: 'ENOENT' });
+
+    // 4. copyFileSafe replaces a dangling symlink destination without touching its missing target
+    const copyDest = path.join(workDir, 'copy-dest.txt');
+    const missingCopyTarget = path.join(workDir, 'missing-copy-target.txt');
+    symlinkSync(missingCopyTarget, copyDest);
+    const copied = [];
+    const copySkipped = [];
+    assert.equal(copyFileSafe(realTarget, copyDest, { force: true, copied, skipped: copySkipped }), true);
+    assert.deepEqual(copied, [copyDest]);
+    assert.equal(lstatSync(copyDest).isSymbolicLink(), false);
+    assert.equal(lstatSync(copyDest).isFile(), true);
+    assert.throws(() => lstatSync(missingCopyTarget), { code: 'ENOENT' });
+
+    // 5. pruneOwnedRigSkills removes a dangling symlink for a retired skill in a self-contained repo
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: repoDir });
+    initRepo(repoDir, { selfContained: true, worktrees: false, harness: 'claude', homeDir: fakeHome });
+    const retiredDangling = path.join(repoDir, '.claude/skills/backlog-audit');
+    symlinkSync(path.join(workDir, 'missing-retired-skill'), retiredDangling);
+    assert.equal(lstatSync(retiredDangling).isSymbolicLink(), true);
+    const updRepoRes = updateRepo(repoDir, { rigRoot: RIG_ROOT, autoCommit: false, homeDir: fakeHome });
+    assert.ok(updRepoRes.removed.includes(retiredDangling));
+    assert.throws(() => lstatSync(retiredDangling), { code: 'ENOENT' });
+
+    // 6. ejectRepo removes dangling symlinks at .rig and scripts/git-hooks
+    const ejectRepoDir = path.join(workDir, 'eject-dangling-repo');
+    mkdirSync(path.join(ejectRepoDir, 'scripts'), { recursive: true });
+    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: ejectRepoDir });
+    const danglingRigDir = path.join(ejectRepoDir, '.rig');
+    const danglingLegacyHooks = path.join(ejectRepoDir, 'scripts/git-hooks');
+    symlinkSync(path.join(workDir, 'missing-dot-rig'), danglingRigDir);
+    symlinkSync(path.join(workDir, 'missing-git-hooks'), danglingLegacyHooks);
+    const ejectRes = ejectRepo(ejectRepoDir, { homeDir: fakeHome });
+    assert.ok(ejectRes.removedPaths.includes(danglingRigDir));
+    assert.ok(ejectRes.removedPaths.includes(danglingLegacyHooks));
+    assert.throws(() => lstatSync(danglingRigDir), { code: 'ENOENT' });
+    assert.throws(() => lstatSync(danglingLegacyHooks), { code: 'ENOENT' });
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(workDir, { recursive: true, force: true });
+    rmSync(repoDir, { recursive: true, force: true });
   }
 });
 

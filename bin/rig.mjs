@@ -721,7 +721,7 @@ function writeHydratedFile(
     // Destination missing or unreadable; proceed to write.
   }
   mkdirSync(path.dirname(destPath), { recursive: true });
-  if (isSymlink(destPath)) rmSync(destPath, { recursive: true, force: true });
+  if (isSymlink(destPath)) removePathSafe(destPath);
   writeFileSync(destPath, hydrated, 'utf8');
   if (executable) chmodSync(destPath, 0o755);
   return true;
@@ -789,7 +789,7 @@ function copyOrHydrateDir(
   } catch {
     return;
   }
-  if (isSymlink(destDir)) rmSync(destDir, { recursive: true, force: true });
+  if (isSymlink(destDir)) removePathSafe(destDir);
   mkdirSync(destDir, { recursive: true });
   for (const entry of readdirSync(srcDir)) {
     if (isIgnoredFsEntry(entry)) continue;
@@ -894,7 +894,7 @@ export function copyFileSafe(src, dest, { force = false, copied = [], skipped = 
   }
   mkdirSync(path.dirname(dest), { recursive: true });
   if (isSymlink(dest) || (isSymlink(src) && existsSync(dest))) {
-    rmSync(dest, { recursive: true, force: true });
+    removePathSafe(dest);
   }
   cpSync(src, dest, { recursive: true, force: true });
   if (executable) chmodSync(dest, 0o755);
@@ -910,6 +910,20 @@ function isSymlink(p) {
   }
 }
 
+function removePathSafe(target, { recursive = true } = {}) {
+  // Node v24's rmSync silently leaves dangling symlinks behind when force: true is set;
+  // unlink symlinks directly (detected via lstatSync) and ignore ENOENT for force semantics.
+  if (isSymlink(target)) {
+    try {
+      unlinkSync(target);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    return;
+  }
+  rmSync(target, { recursive, force: true });
+}
+
 function pruneDanglingRigSymlinks(dir, pruned = [], rigRoot = RIG_ROOT) {
   if (!existsSync(dir)) return pruned;
   for (const entry of readdirSync(dir)) {
@@ -917,7 +931,7 @@ function pruneDanglingRigSymlinks(dir, pruned = [], rigRoot = RIG_ROOT) {
     if (!isSymlink(full)) continue;
     const target = path.resolve(dir, readlinkSync(full));
     if (target.startsWith(rigRoot) && !existsSync(target)) {
-      rmSync(full, { recursive: true, force: true });
+      removePathSafe(full);
       pruned.push(full);
     }
   }
@@ -933,7 +947,7 @@ function pruneRigSymlinks(dir, { rigRoot = RIG_ROOT, pruned = [] } = {}) {
       const rawTarget = readlinkSync(full);
       const target = path.resolve(dir, rawTarget);
       if (target.startsWith(rigRoot)) {
-        rmSync(full, { recursive: true, force: true });
+        removePathSafe(full);
         pruned.push(full);
       }
     } catch {
@@ -961,7 +975,7 @@ function findPrunableRepoSkills(installedDir, validNames, { retiredNames = RETIR
 
 function pruneOwnedRigSkills(installedDir, validNames, { pruned = [], retiredNames = RETIRED_RIG_SKILLS } = {}) {
   for (const full of findPrunableRepoSkills(installedDir, validNames, { retiredNames })) {
-    rmSync(full, { recursive: true, force: true });
+    removePathSafe(full);
     pruned.push(full);
   }
   return pruned;
@@ -973,7 +987,7 @@ function pruneMissingRigEntries(installedDir, validNames, { pruned = [] } = {}) 
     if (isIgnoredFsEntry(entry)) continue;
     if (!validNames.includes(entry)) {
       const full = path.join(installedDir, entry);
-      rmSync(full, { recursive: true, force: true });
+      removePathSafe(full);
       pruned.push(full);
     }
   }
@@ -999,7 +1013,7 @@ export function linkSafe(src, dest, { force = false, linked = [], skipped = [] }
       skipped.push(dest);
       return false;
     }
-    rmSync(dest, { recursive: true, force: true });
+    removePathSafe(dest);
   }
   mkdirSync(path.dirname(dest), { recursive: true });
   symlinkSync(src, dest);
@@ -1196,7 +1210,7 @@ function installForAntigravity(homeDir, { force = false, hydrated = [], linked =
     const existing = existsSync(rigBinPath) && !isSymlink(rigBinPath) ? readFileSync(rigBinPath, 'utf8') : null;
     if (existing !== rigWrapperContent) {
       if (existsSync(rigBinPath) || isSymlink(rigBinPath)) {
-        rmSync(rigBinPath, { force: true, recursive: true });
+        removePathSafe(rigBinPath);
       }
       writeFileSync(rigBinPath, rigWrapperContent, { encoding: 'utf8', mode: 0o755 });
       chmodSync(rigBinPath, 0o755);
@@ -1205,7 +1219,7 @@ function installForAntigravity(homeDir, { force = false, hydrated = [], linked =
       skipped.push(rigBinPath);
     }
   } catch {
-    rmSync(rigBinPath, { force: true, recursive: true });
+    removePathSafe(rigBinPath);
     writeFileSync(rigBinPath, rigWrapperContent, { encoding: 'utf8', mode: 0o755 });
     chmodSync(rigBinPath, 0o755);
     updated.push(rigBinPath);
@@ -1228,7 +1242,7 @@ function installForAntigravity(homeDir, { force = false, hydrated = [], linked =
   mkdirSync(pluginsDir, { recursive: true });
 
   if (isSymlink(pluginDir)) {
-    rmSync(pluginDir, { recursive: true, force: true });
+    removePathSafe(pluginDir);
   }
   mkdirSync(pluginDir, { recursive: true });
 
@@ -1556,7 +1570,7 @@ export function installRig({
     const existing = existsSync(localBinRig) && !isSymlink(localBinRig) ? readFileSync(localBinRig, 'utf8') : null;
     if (existing !== rigWrapperContent) {
       if (existsSync(localBinRig) || isSymlink(localBinRig)) {
-        rmSync(localBinRig, { force: true, recursive: true });
+        removePathSafe(localBinRig);
       }
       writeFileSync(localBinRig, rigWrapperContent, { encoding: 'utf8', mode: 0o755 });
       chmodSync(localBinRig, 0o755);
@@ -1565,7 +1579,7 @@ export function installRig({
       skipped.push(localBinRig);
     }
   } catch {
-    rmSync(localBinRig, { force: true, recursive: true });
+    removePathSafe(localBinRig);
     writeFileSync(localBinRig, rigWrapperContent, { encoding: 'utf8', mode: 0o755 });
     chmodSync(localBinRig, 0o755);
     updated.push(localBinRig);
@@ -2261,14 +2275,8 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       });
       for (const legacyRel of LEGACY_VENDORED_RIG_FILES) {
         const legacyDest = path.join(dir, legacyRel);
-        const isLink = isSymlink(legacyDest);
-        if (existsSync(legacyDest) || isLink) {
-          // Use unlinkSync for symlinks: Node v24's rmSync silently leaves dangling symlinks behind.
-          if (isLink) {
-            unlinkSync(legacyDest);
-          } else {
-            rmSync(legacyDest, { force: true });
-          }
+        if (existsSync(legacyDest) || isSymlink(legacyDest)) {
+          removePathSafe(legacyDest, { recursive: false });
           removed.push(legacyDest);
         }
       }
@@ -3616,7 +3624,7 @@ export function ejectRepo(targetDir = process.cwd(), { homeDir = homedir() } = {
     if (seen.has(p)) continue;
     seen.add(p);
     if (existsSync(p) || isSymlink(p)) {
-      rmSync(p, { recursive: true, force: true });
+      removePathSafe(p);
       removedPaths.push(p);
     }
   }

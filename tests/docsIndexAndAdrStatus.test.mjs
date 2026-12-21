@@ -223,6 +223,111 @@ test('extractManagedAgentsBlock and extractManagedDocsBlock match standalone lin
   assert.equal(extractManagedDocsBlock(onlyFake).hasBlock, false);
 });
 
+test('extractManagedAgentsBlock and extractManagedDocsBlock skip leading YAML frontmatter', () => {
+  const withFrontmatter = [
+    '---',
+    'description: Example frontmatter',
+    '<!-- AGENT-RIG:START -->',
+    'fake rules in frontmatter',
+    '<!-- AGENT-RIG:END -->',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'fake docs in frontmatter',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '```',
+    '---',
+    '',
+    '<!-- AGENT-RIG:START -->',
+    'real rules',
+    '<!-- AGENT-RIG:END -->',
+    '',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'real docs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '',
+  ].join('\n');
+
+  const agentsRes = extractManagedAgentsBlock(withFrontmatter);
+  assert.equal(agentsRes.hasBlock, true);
+  assert.equal(agentsRes.block, '<!-- AGENT-RIG:START -->\nreal rules\n<!-- AGENT-RIG:END -->');
+  assert.equal(agentsRes.before + agentsRes.block + agentsRes.after, withFrontmatter);
+
+  const docsRes = extractManagedDocsBlock(withFrontmatter);
+  assert.equal(docsRes.hasBlock, true);
+  assert.equal(docsRes.block, '<!-- AGENT-RIG:DOCS:START -->\nreal docs\n<!-- AGENT-RIG:DOCS:END -->');
+  assert.equal(docsRes.before + docsRes.block + docsRes.after, withFrontmatter);
+
+  // Only markers inside leading YAML frontmatter -> no block found
+  const fmOnly = [
+    '---',
+    '<!-- AGENT-RIG:START -->',
+    'fake rules',
+    '<!-- AGENT-RIG:END -->',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'fake docs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '---',
+    '',
+    '# Body',
+    '',
+  ].join('\n');
+  assert.equal(extractManagedAgentsBlock(fmOnly).hasBlock, false);
+  assert.equal(extractManagedDocsBlock(fmOnly).hasBlock, false);
+
+  // UTF-8 BOM + CRLF frontmatter preserves exact slicing offsets
+  const bomCrlf = [
+    '\uFEFF---',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'fake docs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '---',
+    '',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'real docs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '',
+  ].join('\r\n');
+  const bomRes = extractManagedDocsBlock(bomCrlf);
+  assert.equal(bomRes.hasBlock, true);
+  assert.equal(bomRes.block, '<!-- AGENT-RIG:DOCS:START -->\r\nreal docs\r\n<!-- AGENT-RIG:DOCS:END -->');
+  assert.equal(bomRes.before + bomRes.block + bomRes.after, bomCrlf);
+
+  // Body horizontal rules are not mistaken for frontmatter
+  const bodyHrs = [
+    '# Header',
+    '',
+    '---',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'real docs between hrs',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '---',
+    '',
+  ].join('\n');
+  const hrRes = extractManagedDocsBlock(bodyHrs);
+  assert.equal(hrRes.hasBlock, true);
+  assert.equal(hrRes.block, '<!-- AGENT-RIG:DOCS:START -->\nreal docs between hrs\n<!-- AGENT-RIG:DOCS:END -->');
+  assert.equal(hrRes.before + hrRes.block + hrRes.after, bodyHrs);
+
+  // mergeManagedAgentsFile preserves fake marker lines inside YAML frontmatter intact
+  const fmPrefix = [
+    '---',
+    '<!-- AGENT-RIG:DOCS:START -->',
+    'fake docs in frontmatter',
+    '<!-- AGENT-RIG:DOCS:END -->',
+    '---',
+  ].join('\n');
+  const mergedInput = `${fmPrefix}\n\n<!-- AGENT-RIG:START -->\nRules\n<!-- AGENT-RIG:END -->\n\n# Context\n`;
+  const mergedOut = mergeManagedAgentsFile(
+    mergedInput,
+    '<!-- AGENT-RIG:START -->\nUpdated Rules\n<!-- AGENT-RIG:END -->',
+    '',
+    '<!-- AGENT-RIG:DOCS:START -->\nUpdated Docs\n<!-- AGENT-RIG:DOCS:END -->',
+  );
+  assert.equal(
+    mergedOut,
+    `${fmPrefix}\n\n<!-- AGENT-RIG:START -->\nUpdated Rules\n<!-- AGENT-RIG:END -->\n\n<!-- AGENT-RIG:DOCS:START -->\nUpdated Docs\n<!-- AGENT-RIG:DOCS:END -->\n\n# Context\n`,
+  );
+});
+
 test('buildDocsIndexBlock scans docs and adrs and formats documentation index', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'build-docs-index-'));
   try {

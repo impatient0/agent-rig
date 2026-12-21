@@ -501,3 +501,86 @@ test('CLI executes scripts/build-agensi.mjs when invoked through a symlinked ent
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('verifySkillPackage handles CommonMark tilde, length-matched, and nested fences for headings, links, and citations', () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rig-verify-fences-'));
+  try {
+    buildSkillPackage('secure-credential-handoff', { outDir: tmp, rigRoot: RIG_ROOT });
+    const pkgDir = path.join(tmp, 'secure-credential-handoff');
+    const skillPath = path.join(pkgDir, 'SKILL.md');
+    const origSkill = readFileSync(skillPath, 'utf8');
+
+    // 1. Valid content with tilde and 4-char nested fences (plus shorter/different inner fences and info-string lines) passes
+    const validFenced = [
+      origSkill.trimEnd(),
+      '',
+      '~~~~markdown',
+      '~~~',
+      '```',
+      '# fake-tilde-heading',
+      '[Ignored in tilde](./references/missing-in-tilde.md)',
+      'Run `./scripts/missing-in-tilde.mjs` inside the fence.',
+      '~~~~not-a-close',
+      '~~~~   ',
+      '',
+      '````markdown',
+      '```',
+      '~~~',
+      '# fake-backtick-heading',
+      '[Ignored in backtick](./references/missing-in-backtick.md)',
+      'Run `./scripts/missing-in-backtick.mjs` inside the fence.',
+      '````',
+      '',
+      '~~~text',
+      '# also-fake',
+      '[Ignored until longer tilde](./references/missing-short-tilde.md)',
+      '~~~~~',
+      '',
+      '## Real Fence Heading',
+      '',
+      'See [Real section](#real-fence-heading).',
+      '',
+    ].join('\n');
+    writeFileSync(skillPath, validFenced, 'utf8');
+    assert.equal(verifySkillPackage(pkgDir).valid, true);
+
+    // 2. Fake heading inside tilde fence is not indexed as a valid local anchor
+    writeFileSync(skillPath, validFenced + '\n[Bad tilde anchor](#fake-tilde-heading)\n', 'utf8');
+    assert.throws(() => verifySkillPackage(pkgDir), /broken local anchor #fake-tilde-heading/);
+
+    // 3. Fake heading inside 4-backtick nested fence is not indexed as a valid local anchor
+    writeFileSync(skillPath, validFenced + '\n[Bad backtick anchor](#fake-backtick-heading)\n', 'utf8');
+    assert.throws(() => verifySkillPackage(pkgDir), /broken local anchor #fake-backtick-heading/);
+
+    // 4. Broken relative link after a closing tilde fence is caught
+    writeFileSync(skillPath, validFenced + '\n[Broken after tilde](./references/after-tilde.md)\n', 'utf8');
+    assert.throws(() => verifySkillPackage(pkgDir), /broken relative link '\.\/references\/after-tilde\.md'/);
+
+    // 5. Broken citation after a closing 4-backtick fence is caught
+    writeFileSync(skillPath, validFenced + '\nSee `./scripts/after-backtick.mjs`.\n', 'utf8');
+    assert.throws(() => verifySkillPackage(pkgDir), /cited path '\.\/scripts\/after-backtick\.mjs' does not exist/);
+
+    // 6. Info-string backtick line inside a 3-backtick fence does not prematurely close the fence
+    const infoStringInsideFence = [
+      origSkill.trimEnd(),
+      '',
+      '```markdown',
+      '```yaml',
+      '[Ignored after info line](./references/still-fenced.md)',
+      '```',
+      '',
+    ].join('\n');
+    writeFileSync(skillPath, infoStringInsideFence, 'utf8');
+    assert.equal(verifySkillPackage(pkgDir).valid, true);
+
+    // 7. Inline triple-backtick code span does not open a fence and hide a link on the same line
+    writeFileSync(
+      skillPath,
+      origSkill.trimEnd() + '\nInline ```code``` and [Broken](./references/after-inline.md)\n',
+      'utf8',
+    );
+    assert.throws(() => verifySkillPackage(pkgDir), /broken relative link '\.\/references\/after-inline\.md'/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -38,6 +38,7 @@ import {
   mergeManagedAgentsFile,
   buildDocsIndexBlock,
   slugify,
+  updateFenceState,
 } from './check-doc-links.mjs';
 
 export const TARGET_SKILLS = [
@@ -581,13 +582,14 @@ export function verifySkillPackage(packageDir) {
       const content = readFileSync(f, 'utf8');
       const slugs = new Set();
       const slugCounts = new Map();
-      let inFence = false;
+      let fence = null;
       for (const line of content.split(/\r?\n/)) {
-        if (/^\s*```/.test(line)) {
-          inFence = !inFence;
+        const nextFence = updateFenceState(fence, line);
+        if (nextFence !== fence) {
+          fence = nextFence;
           continue;
         }
-        if (inFence) continue;
+        if (fence) continue;
         const h = /^\s*#{1,6}\s+(.+?)\s*$/.exec(line);
         if (h) {
           const base = slugify(h[1]);
@@ -624,15 +626,16 @@ export function verifySkillPackage(packageDir) {
       }
 
       // C. Relative Markdown links check
-      let inFence = false;
+      let fence = null;
       const lines = content.split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        if (/^\s*```/.test(line)) {
-          inFence = !inFence;
+        const nextFence = updateFenceState(fence, line);
+        if (nextFence !== fence) {
+          fence = nextFence;
           continue;
         }
-        if (inFence) continue;
+        if (fence) continue;
 
         // Check relative markdown links
         for (const m of line.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {

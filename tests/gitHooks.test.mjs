@@ -841,3 +841,64 @@ test('runCheckDocs, runReflowDocs, and runPreCommitHook forward custom rigRoot t
     cleanup();
   }
 });
+
+test('rig hook pre-commit CLI parses and forwards --home <dir> and documents [--home <dir>] in usage', () => {
+  const { root, wt, git, cleanup } = makeRiggedRepo();
+  const fakeHome = mkdtempSync(path.join(tmpdir(), 'rig-hook-cli-home-'));
+  const emptyHome = mkdtempSync(path.join(tmpdir(), 'rig-hook-cli-empty-'));
+  const rigGitDir = path.join(root, '.git', 'rig');
+  const runHookCli = (cliArgs) => {
+    const env = { ...process.env, HOME: emptyHome };
+    delete env.XDG_CACHE_HOME;
+    return spawnSync(process.execPath, [RIG_BIN, 'hook', ...cliArgs], { encoding: 'utf8', env });
+  };
+  try {
+    writeFileSync(path.join(wt, 'feature.txt'), 'cli home forwarding\n');
+    git(wt, 'add', 'feature.txt');
+    assert.equal(git(wt, 'commit', '-m', 'feat: cli hook home flag').status, 0);
+
+    mkdirSync(rigGitDir, { recursive: true });
+    chmodSync(rigGitDir, 0o555);
+    const stampRes = verifyStamp(wt, { homeDir: fakeHome });
+    assert.equal(stampRes.fallback, true);
+    chmodSync(rigGitDir, 0o755);
+
+    const mergeNoCommit = git(root, 'merge', '--no-commit', '--no-ff', 'feature/feat-1');
+    assert.equal(mergeNoCommit.status, 0, mergeNoCommit.stderr);
+
+    // Without --home (or with --home emptyHome), fallback stamp in fakeHome is not visible
+    const noFlagRes = runHookCli(['pre-commit', root]);
+    assert.equal(noFlagRes.status, 1);
+    assert.match(noFlagRes.stderr, /Missing verification stamp:/);
+
+    const emptyFlagRes = runHookCli(['pre-commit', root, '--home', emptyHome]);
+    assert.equal(emptyFlagRes.status, 1);
+    assert.match(emptyFlagRes.stderr, /Missing verification stamp:/);
+
+    // With --home <fakeHome> in all supported parseCliArgs forms, fallback stamp is accepted
+    for (const args of [
+      ['pre-commit', root, '--home', fakeHome],
+      ['pre-commit', `--home=${fakeHome}`, root],
+      ['pre-commit', '--home', fakeHome, root],
+      ['pre-commit', '--home', fakeHome, '--', root],
+    ]) {
+      const okRes = runHookCli(args);
+      assert.equal(okRes.status, 0, `expected exit 0 for ${args.join(' ')}: ${okRes.stderr}`);
+    }
+
+    git(root, 'merge', '--abort');
+
+    const badSubRes = runHookCli(['unknown']);
+    assert.equal(badSubRes.status, 1);
+    assert.match(badSubRes.stderr, /Usage: rig hook pre-commit \[<target-dir>\] \[--home <dir>\]/);
+  } finally {
+    try {
+      chmodSync(rigGitDir, 0o755);
+    } catch {
+      // ignore
+    }
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(emptyHome, { recursive: true, force: true });
+    cleanup();
+  }
+});

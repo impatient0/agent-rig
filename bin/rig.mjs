@@ -9,7 +9,7 @@
 //   rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>] [--home <dir>]
 //   rig attach [<target-dir>] [--home <dir>] [--force]
 //   rig eject [<target-dir>] [--home <dir>]
-//   rig hook pre-commit [<target-dir>]
+//   rig hook pre-commit [<target-dir>] [--home <dir>]
 //   rig verify-stamp [<target-dir>] [--harness <id>] [--home <dir>] [--json]
 //   rig context [--conversation-id <id>] [--home <dir>] [--json]
 //   rig allow remote <host> [--ttl <duration> | --permanent] [<target-dir>] [--json]
@@ -27,18 +27,20 @@ import {
   lstatSync,
   statSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
   chmodSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1910,7 +1912,7 @@ export function checkRepoPendingUpdates(targetDir, { harness = null, rigRoot = R
       }
       for (const legacyRel of LEGACY_VENDORED_RIG_FILES) {
         const legacyDest = path.join(dir, legacyRel);
-        if (existsSync(legacyDest)) {
+        if (existsSync(legacyDest) || isSymlink(legacyDest)) {
           pendingFiles.push(legacyDest);
         }
       }
@@ -2259,8 +2261,14 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
       });
       for (const legacyRel of LEGACY_VENDORED_RIG_FILES) {
         const legacyDest = path.join(dir, legacyRel);
-        if (existsSync(legacyDest)) {
-          rmSync(legacyDest, { force: true });
+        const isLink = isSymlink(legacyDest);
+        if (existsSync(legacyDest) || isLink) {
+          // Use unlinkSync for symlinks: Node v24's rmSync silently leaves dangling symlinks behind.
+          if (isLink) {
+            unlinkSync(legacyDest);
+          } else {
+            rmSync(legacyDest, { force: true });
+          }
           removed.push(legacyDest);
         }
       }
@@ -2519,24 +2527,41 @@ export function updateRepo(targetDir, { harness = null, rigRoot = RIG_ROOT, auto
           const localBin = homeDir === false ? null : path.join(homeDir || homedir(), '.local', 'bin');
           const nodeDir = path.dirname(process.execPath);
           const envPath = [localBin, nodeDir, process.env.PATH].filter(Boolean).join(':');
-          const gitEnv = {
-            ...process.env,
-            ...(homeDir ? { HOME: homeDir } : {}),
-            PATH: envPath,
-          };
-          const commitRes = spawnSync(
-            'git',
-            [
-              '-C',
-              dir,
-              'commit',
-              '-m',
-              'chore(rig): update agent-rig repository assets',
-              '-m',
-              'Unmandated-call: none',
-            ],
-            { encoding: 'utf8', env: gitEnv },
-          );
+          let isolatedHome = null;
+          let commitRes;
+          try {
+            const gitEnv = {
+              ...process.env,
+              PATH: envPath,
+            };
+            if (homeDir === false) {
+              // Use an ephemeral empty HOME (not unset) so Node's os.homedir() cannot fall back
+              // to host pw_dir via getpwuid_r when pre-commit runs rig hook pre-commit (ADR 0005).
+              isolatedHome = mkdtempSync(path.join(tmpdir(), 'rig-autocommit-home-'));
+              gitEnv.HOME = isolatedHome;
+              delete gitEnv.XDG_CONFIG_HOME;
+              delete gitEnv.XDG_CACHE_HOME;
+            } else if (homeDir) {
+              gitEnv.HOME = homeDir;
+            }
+            commitRes = spawnSync(
+              'git',
+              [
+                '-C',
+                dir,
+                'commit',
+                '-m',
+                'chore(rig): update agent-rig repository assets',
+                '-m',
+                'Unmandated-call: none',
+              ],
+              { encoding: 'utf8', env: gitEnv },
+            );
+          } finally {
+            if (isolatedHome) {
+              rmSync(isolatedHome, { recursive: true, force: true });
+            }
+          }
           if (commitRes.status === 0) {
             const headSha = spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
             return { dir, copied, skipped, removed, attachRes, committed: true, commitSha: headSha };
@@ -4553,14 +4578,16 @@ async function main() {
   if (cmd === 'hook') {
     const sub = args[1];
     if (sub === 'pre-commit') {
-      const { positionals } = parseCliArgs(args.slice(2));
+      const { positionals, options } = parseCliArgs(args.slice(2), ['--home']);
       const pos = positionals[0] ?? process.cwd();
-      const res = runPreCommitHook(pos);
+      const rawHome = options.get('--home');
+      const homeDir = rawHome ? path.resolve(rawHome) : homedir();
+      const res = runPreCommitHook(pos, { homeDir });
       if (res.stdout) process.stdout.write(res.stdout);
       if (res.stderr) process.stderr.write(res.stderr);
       process.exit(res.status ?? 0);
     }
-    console.error(`Unknown hook subcommand: ${sub}. Usage: rig hook pre-commit [<target-dir>]`);
+    console.error(`Unknown hook subcommand: ${sub}. Usage: rig hook pre-commit [<target-dir>] [--home <dir>]`);
     process.exit(1);
   }
 
@@ -4821,7 +4848,7 @@ async function main() {
   rig init [<target-dir>] [--self-contained] [--stealth] [--no-worktrees] [--ui] [--roadmap] [--force] [--harness <id>] [--home <dir>]
   rig attach [<target-dir>] [--home <dir>] [--force]
   rig eject [<target-dir>] [--home <dir>]
-  rig hook pre-commit [<target-dir>]
+  rig hook pre-commit [<target-dir>] [--home <dir>]
   rig verify-stamp [<target-dir>] [--harness <id>] [--home <dir>] [--json]
   rig context [--conversation-id <id>] [--home <dir>] [--json]
 ${ALLOW_REMOTE_USAGE}

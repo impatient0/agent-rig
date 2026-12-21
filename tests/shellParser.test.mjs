@@ -276,6 +276,155 @@ test('traverseShellCommand propagates isPiped for piped (...) subshells without 
   ]);
 });
 
+test('traverseShellCommand marks upstream stages piped into receiving (...) subshells without marking non-piped controls', () => {
+  const collect = (cmd) => {
+    const out = [];
+    traverseShellCommand(cmd, '/repo', (stage) => {
+      out.push({ bin: stage.bin, cwd: stage.cwd, isPiped: stage.isPiped });
+      return true;
+    });
+    return out;
+  };
+
+  assert.deepEqual(collect('sops -d a.yaml | (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml |& (cd /tmp && jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/tmp'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('echo a | sops -d a.yaml | (cd /tmp && sops -d b.yaml) | jq .'), [
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/tmp'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('echo a && sops -d a.yaml | (jq .)'), [
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml | ((jq .))'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml | (cd /tmp && sops -d b.yaml)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/tmp'), isPiped: false },
+  ]);
+
+  // Negative controls: `;`, `&&`, `||`, clobber `>|`, empty `()`, dangling `| (`, and comment lines stay isPiped: false
+  assert.deepEqual(collect('sops -d a.yaml; (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml && (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml || (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml >| (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml | ()'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml | ('), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sops -d a.yaml | # comment\n(jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(sops -d a.yaml)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+});
+
+test('traverseShellCommand propagates enclosing isPiped into nested shells without leaking into command substitutions', () => {
+  const collect = (cmd) => {
+    const out = [];
+    traverseShellCommand(cmd, '/repo', (stage) => {
+      out.push({ bin: stage.bin, cwd: stage.cwd, isPiped: stage.isPiped });
+      return true;
+    });
+    return out;
+  };
+
+  assert.deepEqual(collect('bash -c "sops -d secrets.sops.yaml" | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('eval "sops -d secrets.sops.yaml" | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('sudo -u root sh -c "sops -d secrets.sops.yaml" |& jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml" | (jq .)'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c \'sh -c "sops -d a.yaml"\' | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "cd sub && sops -d a.yaml && sops -d b.yaml; (sops -d c.yaml)" | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo/sub'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/repo/sub'), isPiped: true },
+    { bin: 'sops', cwd: path.resolve('/repo/sub'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('(cd sub && bash -c "sops -d a.yaml") | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo/sub'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c \'sh -c "sops -d a.yaml" | jq .\''), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml | (jq .)"'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+
+  // Negative controls: unpiped nested shells, lists, and command substitutions inside piped commands stay isPiped: false
+  assert.deepEqual(collect('bash -c "sops -d secrets.sops.yaml"'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('eval "sops -d secrets.sops.yaml"'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml && sops -d b.yaml"'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml | jq .; sops -d b.yaml"'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml" || echo fail'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('bash -c "sops -d a.yaml" |'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+  assert.deepEqual(collect('echo "$(sops -d secrets.sops.yaml)" | jq .'), [
+    { bin: 'sops', cwd: path.resolve('/repo'), isPiped: false },
+    { bin: 'echo', cwd: path.resolve('/repo'), isPiped: true },
+    { bin: 'jq', cwd: path.resolve('/repo'), isPiped: false },
+  ]);
+});
+
 test('traverseShellCommand invokes onSkip for empty or over-deep nested shells and command substitutions', () => {
   const skippedFor = (cmd, maxDepth = 10) => {
     const reasons = [];

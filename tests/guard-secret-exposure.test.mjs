@@ -199,6 +199,15 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
       '(cd . && sops -d secrets.sops.yaml) || echo fail',
       '(cd . && sops -d secrets.sops.yaml) && echo ok',
       '((cd . && sops -d secrets.sops.yaml) | jq .) && sops -d other.sops.yaml',
+      'sops -d secrets.sops.yaml; (jq .)',
+      'sops -d secrets.sops.yaml && (jq .)',
+      'sops -d secrets.sops.yaml || (jq .)',
+      'sops -d secrets.sops.yaml | (cd /tmp && sops -d other.sops.yaml)',
+      'bash -c "sops -d secrets.sops.yaml"',
+      'eval "sops -d secrets.sops.yaml"',
+      'bash -c "sops -d secrets.sops.yaml && echo ok"',
+      'bash -c "sops -d secrets.sops.yaml | jq .; sops -d other.sops.yaml"',
+      'echo "$(sops -d secrets.sops.yaml)" | jq .',
     ]) {
       assert.equal(evaluateCommand(cmd, wt, opts).decision, 'deny', `expected deny for sops: ${cmd}`);
     }
@@ -211,6 +220,14 @@ test('shell bump-stops catch the 3 classic slips while allowing safe redirects, 
       '(cd . && sops -d secrets.sops.yaml) |& jq .',
       '((cd . && sops -d secrets.sops.yaml) && echo ok) | jq .',
       '(sops -d secrets.sops.yaml) | jq . | wc -l',
+      'sops -d secrets.sops.yaml | (jq .)',
+      'sops -d secrets.sops.yaml |& (cd /tmp && jq .)',
+      'bash -c "sops -d secrets.sops.yaml" | jq .',
+      'eval "sops -d secrets.sops.yaml" | jq .',
+      'bash -c "sops -d secrets.sops.yaml" | (jq .)',
+      'bash -c "sops -d a.yaml && sops -d b.yaml; sops -d c.yaml" | jq .',
+      'bash -c "sops -d a.yaml | (jq .)"',
+      '(cd . && bash -c "sops -d secrets.sops.yaml") | jq .',
       'sops -d --output out.yaml secrets.sops.yaml',
       'sops -e secrets.yaml',
       'sops exec-env secrets.sops.yaml "node app.mjs"',
@@ -261,6 +278,32 @@ test('end-to-end hook binary handles Antigravity and Claude Code payloads and CL
     });
     assert.equal(claudeBashRes.status, 0);
     assert.equal(JSON.parse(claudeBashRes.stdout).hookSpecificOutput.permissionDecision, 'deny');
+
+    // Claude Code & Antigravity subprocess allow on piped nested shell / receiving subshell, deny on unpiped controls
+    for (const [command, expected] of [
+      ['sops -d secrets.sops.yaml | (jq .)', 'allow'],
+      ['sops -d secrets.sops.yaml; (jq .)', 'deny'],
+      ['bash -c "sops -d secrets.sops.yaml" | jq .', 'allow'],
+      ['eval "sops -d secrets.sops.yaml" | jq .', 'allow'],
+      ['bash -c "sops -d secrets.sops.yaml"', 'deny'],
+    ]) {
+      const claudeRes = spawnSync(process.execPath, [HOOK, '--harness=claude'], {
+        env: { ...process.env, HOME: homeDir },
+        input: JSON.stringify({ cwd: wt, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }),
+        encoding: 'utf8',
+      });
+      assert.equal(claudeRes.status, 0);
+      if (expected === 'allow') assert.equal(claudeRes.stdout.trim(), '', `claude expected allow for: ${command}`);
+      else assert.equal(JSON.parse(claudeRes.stdout).hookSpecificOutput.permissionDecision, 'deny', `claude expected deny for: ${command}`);
+
+      const agyRes = spawnSync(process.execPath, [HOOK, '--harness=antigravity'], {
+        env: { ...process.env, HOME: homeDir },
+        input: JSON.stringify({ workspacePaths: [wt], toolCall: { name: 'run_command', args: { CommandLine: command, Cwd: wt } } }),
+        encoding: 'utf8',
+      });
+      assert.equal(agyRes.status, 0);
+      assert.equal(JSON.parse(agyRes.stdout).decision, expected, `antigravity expected ${expected} for: ${command}`);
+    }
 
     // Claude Code Grep allow on repo directory (silent stdout)
     const claudeGrepAllow = spawnSync(process.execPath, [HOOK, '--harness=claude'], {

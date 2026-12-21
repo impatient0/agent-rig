@@ -14,20 +14,11 @@ description: Actionability-tiered backlog of upcoming, gated, decision-needed, a
 ## Ready, unblocked
 <!-- Clear scope, identified Core files, and unambiguous acceptance criteria (Open Decisions = 0); can be picked up by a Worker subagent at any time without human input. -->
 
-- **Harden `bin/rig.mjs` `HOME` isolation (`rig hook pre-commit --home` and `updateRepo` `autoCommit`) and dangling legacy-vendored symlink cleanup:**
-  In `bin/rig.mjs`, the `rig hook pre-commit` CLI branch (`lines 4553–4565`) calls `runPreCommitHook(pos)` without parsing `--home <dir>` (unlike `init`, `attach`, `eject`, `verify-stamp`, and `status`), `updateRepo`'s `autoCommit` env (`lines 2522–2526`) still inherits host `process.env.HOME` when `homeDir === false`, and `checkRepoPendingUpdates` (`line 1913`) and `updateRepo` (`line 2262`) check `existsSync(legacyDest)` without `isSymlink(legacyDest)` (missing dangling symlinks at `LEGACY_VENDORED_RIG_FILES` paths).
-  Parse and forward `--home <dir>` in `rig hook pre-commit` (syncing CLI usage strings), avoid inheriting host `HOME` in `updateRepo`'s `autoCommit` subprocess when `homeDir === false`, detect and remove dangling symlinks in `LEGACY_VENDORED_RIG_FILES`, and add regression tests in `tests/cli.test.mjs` and `tests/gitHooks.test.mjs`.
-  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`, `tests/gitHooks.test.mjs`.
+- **Enforce path-separator boundary check for `rigRoot` prefix matching in `pruneDanglingRigSymlinks` and `pruneRigSymlinks`:**
+  In `bin/rig.mjs`, `pruneDanglingRigSymlinks` (`line 933`) and `pruneRigSymlinks` (`line 949`) check `target.startsWith(rigRoot)` without a path-separator boundary check, so a `rigRoot` such as `/tmp/rig` falsely matches and prunes unrelated symlinks pointing under `/tmp/rig-other/...`.
+  Replace the bare `startsWith(rigRoot)` checks with a path-boundary-safe containment check (`target === resolvedRoot || target.startsWith(resolvedRoot + path.sep)`, normalizing trailing separators) in both helpers, and add regression tests in `tests/cli.test.mjs` proving sibling-prefix symlink targets are never pruned.
+  Core files: `bin/rig.mjs`, `tests/cli.test.mjs`.
   Verification: `npm test && node bin/rig.mjs status`.
-
-- **Harden remaining fence and frontmatter edge cases in `scripts/build-agensi.mjs` and `scripts/check-doc-links.mjs`:**
-  In `scripts/build-agensi.mjs`, `verifySkillPackage` (`lines 586, 631`) still matches only `` /^\s*```/ `` rather than CommonMark tilde (`~~~`) and length-matched fences. In `scripts/check-doc-links.mjs`, `isRigged` (`lines 701–704`) uses substring `.includes(...)` instead of standalone-line marker checks outside fenced code blocks, and `extractManagedBlock` (`line 53`) does not skip leading YAML frontmatter lines. Align `verifySkillPackage` fence parsing with CommonMark backtick/tilde fences, update `isRigged` and `extractManagedBlock` to respect standalone markers and YAML frontmatter while keeping `scripts/check-doc-links.mjs` standalone with zero relative imports, and add regression tests in `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, and `tests/docsIndexAndAdrStatus.test.mjs`. Core files: `scripts/build-agensi.mjs`, `scripts/check-doc-links.mjs`, `tests/buildAgensi.test.mjs`, `tests/checkDocLinks.test.mjs`, `tests/docsIndexAndAdrStatus.test.mjs`. Verification: `npm test`.
-
-- **Propagate `isPiped` into nested shells and upstream of receiving subshells in `hooks/lib/shell-parser.mjs`:**
-  In `hooks/lib/shell-parser.mjs`, `splitTopLevel` (`lines 331–335`) splits before `(` so an upstream stage piped into a receiving subshell (`sops -d a.yaml | (jq .)`) reports `isPiped: false`, and `traverseShellCommand` (`line 424`) does not propagate the enclosing stage's `isPiped` into nested `bash -c` / `eval` invocations (`bash -c "sops -d secrets.sops.yaml" | jq .`).
-  Propagate `isPiped` across both cases while keeping `hooks/lib/shell-parser.mjs` lean per [`docs/adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md`](adr/0007-thin-ergonomic-bump-stops-over-userland-dlp.md) Decision 2, and add regression tests in `tests/shellParser.test.mjs` and `tests/guard-secret-exposure.test.mjs`.
-  Core files: `hooks/lib/shell-parser.mjs`, `tests/shellParser.test.mjs`, `tests/guard-secret-exposure.test.mjs`.
-  Verification: `npm test`.
 
 ## Gated on an in-flight milestone
 <!-- Clear scope, but blocked until a named feature or refactor lands; must state the exact unblocking condition. -->

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -27,6 +27,26 @@ import {
 import { checkEditTarget } from '../hooks/guard-main-checkout-edits.mjs';
 
 const CHECKER = path.resolve(RIG_ROOT, 'scripts/check-doc-links.mjs');
+
+let suiteHome = null;
+const originalHome = process.env.HOME;
+
+before(() => {
+  suiteHome = mkdtempSync(path.join(tmpdir(), 'rig-docs-index-suite-home-'));
+  process.env.HOME = suiteHome;
+});
+
+after(() => {
+  if (originalHome === undefined) {
+    delete process.env.HOME;
+  } else {
+    process.env.HOME = originalHome;
+  }
+  if (suiteHome) {
+    rmSync(suiteHome, { recursive: true, force: true });
+    suiteHome = null;
+  }
+});
 
 function makeGitRepo(prefix = 'rig-docs-test-') {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -348,6 +368,7 @@ test('guard-main-checkout-edits rejects edits inside AGENT-RIG:DOCS block', () =
     const denyEdit = checkEditTarget('AGENTS.md', {
       harness: 'antigravity',
       cwd: dir,
+      homeDir: suiteHome,
       toolArgs: { Target: '- [`docs/backlog.md`](docs/backlog.md)' },
     });
     assert.match(denyEdit, /AGENT-RIG:DOCS:START/);
@@ -356,6 +377,7 @@ test('guard-main-checkout-edits rejects edits inside AGENT-RIG:DOCS block', () =
     const allowEdit = checkEditTarget('AGENTS.md', {
       harness: 'antigravity',
       cwd: dir,
+      homeDir: suiteHome,
       toolArgs: { Target: 'User context.' },
     });
     assert.equal(allowEdit, null);
@@ -375,7 +397,7 @@ test('pre-commit hook refuses modified AGENT-RIG:DOCS block unless matching cano
 
     // Initial commit
     git('add', '-A');
-    const initRes = runPreCommitHook(dir);
+    const initRes = runPreCommitHook(dir, { homeDir: fakeHome });
     assert.equal(initRes.status, 0);
     git('commit', '-m', 'chore: initial');
 
@@ -390,7 +412,7 @@ test('pre-commit hook refuses modified AGENT-RIG:DOCS block unless matching cano
     git('add', 'AGENTS.md');
 
     // Pre-commit must reject tampered documentation index
-    const rejectRes = runPreCommitHook(dir);
+    const rejectRes = runPreCommitHook(dir, { homeDir: fakeHome });
     assert.equal(rejectRes.status, 1);
     assert.match(rejectRes.stderr, /modified agent-rig documentation index in AGENTS.md/);
 
@@ -407,7 +429,7 @@ test('pre-commit hook refuses modified AGENT-RIG:DOCS block unless matching cano
     writeFileSync(agentsPath, validUpdate, 'utf8');
     git('add', 'AGENTS.md', 'docs/adr/0002-another.md');
 
-    const passRes = runPreCommitHook(dir);
+    const passRes = runPreCommitHook(dir, { homeDir: fakeHome });
     assert.equal(passRes.status, 0);
   } finally {
     cleanup();

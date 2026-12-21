@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
@@ -8,6 +8,26 @@ import { checkEditTarget, ensureRepoAttached } from '../hooks/guard-main-checkou
 import { existingAncestor, isRiggedRepo } from '../hooks/lib/hook-io.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../hooks/guard-main-checkout-edits.mjs');
+
+let suiteHome = null;
+const originalHome = process.env.HOME;
+
+before(() => {
+  suiteHome = mkdtempSync(path.join(tmpdir(), 'rig-edit-guard-suite-home-'));
+  process.env.HOME = suiteHome;
+});
+
+after(() => {
+  if (originalHome === undefined) {
+    delete process.env.HOME;
+  } else {
+    process.env.HOME = originalHome;
+  }
+  if (suiteHome) {
+    rmSync(suiteHome, { recursive: true, force: true });
+    suiteHome = null;
+  }
+});
 
 function makeRepoWithWorktree(options = {}) {
   const { rigged = 'all' } = options;
@@ -79,7 +99,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaHookFile = makeRepoWithWorktree({ rigged: 'hookFile' });
   try {
     assert.equal(isRiggedRepo(repoViaHookFile.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaHookFile.root, 'index.js'), { cwd: repoViaHookFile.root, harness: 'antigravity' }));
+    assert.ok(checkEditTarget(path.join(repoViaHookFile.root, 'index.js'), { cwd: repoViaHookFile.root, harness: 'antigravity', homeDir: suiteHome }));
   } finally {
     repoViaHookFile.cleanup();
   }
@@ -87,7 +107,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaConfig = makeRepoWithWorktree({ rigged: 'config' });
   try {
     assert.equal(isRiggedRepo(repoViaConfig.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaConfig.root, 'index.js'), { cwd: repoViaConfig.root, harness: 'claude' }));
+    assert.ok(checkEditTarget(path.join(repoViaConfig.root, 'index.js'), { cwd: repoViaConfig.root, harness: 'claude', homeDir: suiteHome }));
   } finally {
     repoViaConfig.cleanup();
   }
@@ -95,7 +115,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaLegacyHookFile = makeRepoWithWorktree({ rigged: 'legacyHookFile' });
   try {
     assert.equal(isRiggedRepo(repoViaLegacyHookFile.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaLegacyHookFile.root, 'index.js'), { cwd: repoViaLegacyHookFile.root, harness: 'antigravity' }));
+    assert.ok(checkEditTarget(path.join(repoViaLegacyHookFile.root, 'index.js'), { cwd: repoViaLegacyHookFile.root, harness: 'antigravity', homeDir: suiteHome }));
   } finally {
     repoViaLegacyHookFile.cleanup();
   }
@@ -103,7 +123,7 @@ test('refuses edits in main checkout when repo is rigged via hook file or core.h
   const repoViaLegacyConfig = makeRepoWithWorktree({ rigged: 'legacyConfig' });
   try {
     assert.equal(isRiggedRepo(repoViaLegacyConfig.root), true);
-    assert.ok(checkEditTarget(path.join(repoViaLegacyConfig.root, 'index.js'), { cwd: repoViaLegacyConfig.root, harness: 'claude' }));
+    assert.ok(checkEditTarget(path.join(repoViaLegacyConfig.root, 'index.js'), { cwd: repoViaLegacyConfig.root, harness: 'claude', homeDir: suiteHome }));
   } finally {
     repoViaLegacyConfig.cleanup();
   }
@@ -373,6 +393,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     const deniedMain = checkEditTarget(agentsPath, {
       cwd: repo.root,
       harness: 'antigravity',
+      homeDir: suiteHome,
       toolArgs: { Target: 'Rules go here.' },
     });
     assert.ok(deniedMain);
@@ -382,6 +403,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     const deniedWt = checkEditTarget(path.join(repo.wt, 'AGENTS.md'), {
       cwd: repo.wt,
       harness: 'claude',
+      homeDir: suiteHome,
       toolArgs: { old_string: 'Rules go here.' },
     });
     assert.ok(deniedWt);
@@ -391,6 +413,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     const allowedMain = checkEditTarget(agentsPath, {
       cwd: repo.root,
       harness: 'antigravity',
+      homeDir: suiteHome,
       toolArgs: { Target: 'This is custom project notes.' },
     });
     assert.equal(allowedMain, null);
@@ -399,6 +422,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     const deniedOverwrite = checkEditTarget(agentsPath, {
       cwd: repo.root,
       harness: 'antigravity',
+      homeDir: suiteHome,
       toolArgs: { Content: '# New Content without managed block\n', Append: false },
     });
     assert.ok(deniedOverwrite);
@@ -408,6 +432,7 @@ test('protects agent-rig managed block in AGENTS.md while permitting project con
     const allowedOverwrite = checkEditTarget(agentsPath, {
       cwd: repo.root,
       harness: 'antigravity',
+      homeDir: suiteHome,
       toolArgs: {
         Content: [
           '<!-- AGENT-RIG:START -->',
